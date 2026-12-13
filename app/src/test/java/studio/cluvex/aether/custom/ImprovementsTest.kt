@@ -58,7 +58,8 @@ class ImprovementsTest {
     }
 
     @Test fun `node options only offer chains the app can run`() {
-        assertEquals(setOf(Core.AETHER, Core.TOR, Core.CONFIG), ChainBuilderPolicy.options(emptyList(), 1, 0).toSet())
+        // 1.8.0: Lantern is a one-node chain of its own.
+        assertEquals(setOf(Core.AETHER, Core.TOR, Core.CONFIG, Core.LANTERN), ChainBuilderPolicy.options(emptyList(), 1, 0).toSet())
         val second = ChainBuilderPolicy.options(listOf(Core.CONFIG), 2, 1).toSet()
         assertEquals(setOf(Core.AETHER, Core.PSIPHON, Core.TOR), second)
         val grown = ChainBuilderPolicy.complete(listOf(Core.TOR), 3, listOf(Core.TOR, Core.AETHER))

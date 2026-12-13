@@ -78,6 +78,15 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool running = false;
+/*
+ * 1.8.0: how the last tunnel loop ended. hev_socks5_tunnel_main() returns
+ * only when the loop stops - on quit or on an error (bad config, TUN fd
+ * rejected, task system failure). The app used to learn nothing about the
+ * second case: the loop was gone while the session still said "connected".
+ * The Kotlin side now asks TProxyIsRunning / TProxyLastExit.
+ */
+static int last_exit = 0;
+static unsigned long generation = 0;
 
 typedef struct {
     char *config_path;
@@ -96,6 +105,8 @@ tunnel_thread(void *data)
 
     pthread_mutex_lock(&lock);
     running = false;
+    last_exit = res;
+    generation++;
     pthread_mutex_unlock(&lock);
 
     free(args->config_path);
@@ -191,4 +202,46 @@ Java_studio_cluvex_aether_core_TProxyService_TProxyGetStats(JNIEnv *env, jclass 
         return NULL;
     (*env)->SetLongArrayRegion(env, result, 0, 4, values);
     return result;
+}
+
+/* 1.8.0: true while the tunnel loop is running on its native thread. */
+JNIEXPORT jboolean JNICALL
+Java_studio_cluvex_aether_core_TProxyService_TProxyIsRunning(JNIEnv *env, jclass clazz)
+{
+    bool value;
+
+    (void)env;
+    (void)clazz;
+    pthread_mutex_lock(&lock);
+    value = running;
+    pthread_mutex_unlock(&lock);
+    return value ? JNI_TRUE : JNI_FALSE;
+}
+
+/* 1.8.0: return value of the last hev_socks5_tunnel_main() (0 = clean quit). */
+JNIEXPORT jint JNICALL
+Java_studio_cluvex_aether_core_TProxyService_TProxyLastExit(JNIEnv *env, jclass clazz)
+{
+    int value;
+
+    (void)env;
+    (void)clazz;
+    pthread_mutex_lock(&lock);
+    value = last_exit;
+    pthread_mutex_unlock(&lock);
+    return (jint)value;
+}
+
+/* 1.8.0: how many tunnel loops have ended since the library was loaded. */
+JNIEXPORT jlong JNICALL
+Java_studio_cluvex_aether_core_TProxyService_TProxyExitCount(JNIEnv *env, jclass clazz)
+{
+    unsigned long value;
+
+    (void)env;
+    (void)clazz;
+    pthread_mutex_lock(&lock);
+    value = generation;
+    pthread_mutex_unlock(&lock);
+    return (jlong)value;
 }

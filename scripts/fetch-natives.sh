@@ -9,8 +9,7 @@
 # Both are compiled later by scripts/build-natives.sh.
 #
 # Safe to re-run. All network access happens here / in CI, never on device.
-# By default we clone each repo's DEFAULT branch. To pin, export HEV_REF /
-# AETHER_REF; a missing ref falls back to the default branch instead of failing.
+# hev-socks5-tunnel is pinned (HEV_REF / HEV_COMMIT below); the engine is vendored.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,7 +21,17 @@ mkdir -p "${NATIVE_DIR}"
 GH="https://""github.com"
 
 HEV_REPO="heiher/hev-socks5-tunnel"
-HEV_REF="${HEV_REF:-}"            # empty => default branch
+# 1.8.0: hev is PINNED. It used to be built from upstream's default branch, and
+# between 2026-12-02 and 12-08 upstream rewrote its task system (task structure
+# moved onto the high end of each coroutine stack, idle stacks swapped out,
+# HevTaskSystem 5.13.0, hev 2.21.0). APKs built from that branch connected in
+# every mode - the engine and the smart gate talk to the SOCKS port directly -
+# while the device's own traffic never reached the engine: the field logs show
+# `app->net 0 pkts` and `udp flows=0` after the TUN came up, in all modes.
+# 2.20.0 is the last release before that rework; its submodules are pinned by
+# the tag itself. The commit is checked so a moved tag cannot slip through.
+HEV_REF="${HEV_REF:-2.20.0}"
+HEV_COMMIT="${HEV_COMMIT:-75dbc1e9ace6c70d3d1b94df7c283efe1de7effc}"
 HEV_DIR="${NATIVE_DIR}/hev-socks5-tunnel"
 
 AETHER_REPO="${AETHER_REPO:-CluvexStudio/Aether}"
@@ -56,8 +65,31 @@ clone_repo() {
   echo "   cloned ${url} @ default branch"
 }
 
-echo "==> Fetching hev-socks5-tunnel (tunnel core)"
-clone_repo "${GH}/${HEV_REPO}.git" "${HEV_DIR}" "${HEV_REF}"
+echo "==> Fetching hev-socks5-tunnel ${HEV_REF} (tunnel core, pinned)"
+# No fallback to the default branch for hev: an unpinned tunnel core is exactly
+# what broke the data path. A failed fetch fails the build.
+hev_ok=0
+for attempt in 1 2 3; do
+  rm -rf "${HEV_DIR}"
+  if git clone --depth 1 --branch "${HEV_REF}" --recursive \
+       "${GH}/${HEV_REPO}.git" "${HEV_DIR}"; then
+    hev_ok=1
+    break
+  fi
+  echo "   hev clone attempt ${attempt} failed, retrying..." >&2
+  sleep $((attempt * 10))
+done
+if [ "${hev_ok}" != "1" ]; then
+  echo "ERROR: could not fetch hev-socks5-tunnel ${HEV_REF}" >&2
+  exit 1
+fi
+hev_head="$(git -C "${HEV_DIR}" rev-parse HEAD)"
+if [ -n "${HEV_COMMIT}" ] && [ "${hev_head}" != "${HEV_COMMIT}" ]; then
+  echo "ERROR: hev-socks5-tunnel ${HEV_REF} is ${hev_head}, expected ${HEV_COMMIT}" >&2
+  exit 1
+fi
+echo "   hev-socks5-tunnel ${HEV_REF} @ ${hev_head}"
+git -C "${HEV_DIR}" submodule status --recursive || true
 if [ ! -f "${HEV_DIR}/Makefile" ]; then
   echo "ERROR: hev-socks5-tunnel checkout has no Makefile at ${HEV_DIR}" >&2
   ls -la "${HEV_DIR}" >&2 || true

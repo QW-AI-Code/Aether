@@ -39,7 +39,7 @@ fun LazyListScope.tls24Sections(
                 enabled = editable,
                 isError = Tls24Options.invalid(profile.masqueSni, Tls24Options.masqueSni(profile.masqueSni)),
                 label = stringResource(R.string.masque_sni_label),
-                placeholder = "www.cloudflare.com",
+                placeholder = "chatgpt.com",
                 help = stringResource(R.string.masque_sni_help),
                 aiTopic = AiTopic.MASQUE_SNI,
             )

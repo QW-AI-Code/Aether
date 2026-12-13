@@ -1,11 +1,15 @@
 package studio.cluvex.aether.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +22,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import kotlinx.coroutines.delay
 
 /**
  * ROOT-CAUSE FIX for the "digits get shuffled while typing" bug in every
@@ -72,6 +77,7 @@ import androidx.compose.ui.text.style.TextDirection
  * Use this for EVERY technical text input in the app — never a bare
  * [OutlinedTextField] — so the bug cannot come back in any screen.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LtrOutlinedTextField(
     value: String,
@@ -109,6 +115,17 @@ fun LtrOutlinedTextField(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
+    // Keyboard fix: once the field takes focus, scroll the enclosing list so the
+    // field (and the caret in it) is visible above the soft keyboard. The delay
+    // lets the keyboard animation finish and the IME inset reach the list first.
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(isFocused) {
+        if (isFocused) {
+            delay(350)
+            bringIntoView.bringIntoView()
+        }
+    }
+
     // Local, synchronous source of truth while the user is typing.
     var fieldValue by remember { mutableStateOf(TextFieldValue(normalizeTechnicalText(value))) }
     var appliedReplaceKey by remember { mutableIntStateOf(replaceKey) }
@@ -132,7 +149,7 @@ fun LtrOutlinedTextField(
             fieldValue = normalized
             if (normalized.text != value) onValueChange(normalized.text)
         },
-        modifier = modifier,
+        modifier = modifier.bringIntoViewRequester(bringIntoView),
         enabled = enabled,
         singleLine = singleLine,
         label = label,

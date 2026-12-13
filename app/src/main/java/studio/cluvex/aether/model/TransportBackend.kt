@@ -44,7 +44,21 @@ enum class TorMode { CHAIN, ONLY, REVERSE }
  *  TOR             you -> Tor -> internet                      exit: Tor
  *  TOR_PSIPHON     you -> Tor -> Psiphon -> internet            exit: Psiphon
  *  TOR_AETHER      you -> Tor -> WARP -> internet              exit: WARP
+ *  LANTERN         you -> Lantern -> internet                  exit: Lantern
+ *  LANTERN_PSIPHON you -> Lantern -> Psiphon -> internet       exit: Psiphon
  * ```
+ *
+ * ## Lantern (1.8.0, same version)
+ *
+ * [LANTERN] runs Lantern's open-source core (radiance, `liblantern.so`, built
+ * with its `novpn` tag) as a separate process with one loopback SOCKS5/HTTP
+ * listener, exactly like the Xray hop of a custom config: Lantern registers an
+ * anonymous free user, fetches its own server list through its
+ * censorship-resistant fetcher and connects by itself, so the user enters no
+ * server. [LANTERN_PSIPHON] then runs the engine as plain Psiphon dialled
+ * THROUGH that listener (`--psiphon-only` + upstream). Neither mode brings up a
+ * WARP tunnel, and both run outside `connectEngineFlow`'s six engine paths -
+ * see `connectLantern` in the VPN service.
  *
  * [TOR_AETHER] is the reverse chain, and its point is not the exit - a WARP exit
  * is what plain [AETHER] gives in one hop. Its point is what the local network
@@ -94,19 +108,24 @@ enum class TransportBackend {
     TOR,
     AETHER_TOR,
     TOR_PSIPHON,
-    TOR_AETHER;
+    TOR_AETHER,
+    LANTERN,
+    LANTERN_PSIPHON;
 
     /** Which external transport this mode needs, or null when there is none. */
     val externalKind: ExternalKind?
         get() = when (this) {
             AETHER, TOR, AETHER_TOR, TOR_AETHER -> null
             AETHER_PSIPHON, TOR_PSIPHON -> ExternalKind.PSIPHON
+            // Lantern runs outside the engine's chained-Psiphon machinery.
+            LANTERN, LANTERN_PSIPHON -> null
         }
 
     /** How the engine should combine Tor with the tunnel, or null for no Tor. */
     val torMode: TorMode?
         get() = when (this) {
             AETHER, AETHER_PSIPHON -> null
+            LANTERN, LANTERN_PSIPHON -> null
             AETHER_TOR -> TorMode.CHAIN
             TOR, TOR_PSIPHON -> TorMode.ONLY
             TOR_AETHER -> TorMode.REVERSE
@@ -125,7 +144,11 @@ enum class TransportBackend {
      * out on this property rather than on the backend name.
      */
     val usesWarp: Boolean
-        get() = torMode != TorMode.ONLY
+        get() = torMode != TorMode.ONLY && !usesLantern
+
+    /** True for the two Lantern modes (1.8.0): Lantern's own process is the first hop. */
+    val usesLantern: Boolean
+        get() = this == LANTERN || this == LANTERN_PSIPHON
 
     /** True when Psiphon has to run for this mode. */
     val usesExternal: Boolean
@@ -165,6 +188,11 @@ enum class TransportBackend {
     /** The local SOCKS5 port the FINISHED pipeline exposes to tun2socks. */
     val exposedSocksPort: Int
         get() = when {
+            // Lantern -> Psiphon exits through the Psiphon front, like every
+            // plain-Psiphon session. Lantern alone exposes its own listener,
+            // whose port is only known once it is running; the diagnostics
+            // reset before a connect uses the usual port until then.
+            this == LANTERN_PSIPHON -> PortLease.chain
             usesExternal -> PortLease.chain
             needsTorFront -> PortLease.torFront
             else -> PortLease.socks
@@ -200,6 +228,8 @@ enum class TransportBackend {
             AETHER_TOR -> "Aether \u2192 Tor"
             TOR_PSIPHON -> "Tor \u2192 Psiphon"
             TOR_AETHER -> "Tor \u2192 Aether"
+            LANTERN -> "Lantern"
+            LANTERN_PSIPHON -> "Lantern \u2192 Psiphon"
         }
 
     /**

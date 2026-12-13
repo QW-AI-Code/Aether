@@ -1,3 +1,12 @@
+## 1.8.0 (versionCode 21)
+
+- Lantern (same version): two new backends, `LANTERN` and `LANTERN_PSIPHON`, and a `LANTERN` node in the chain builder. `liblantern.so` = radiance 3b8106b (`novpn`) + `native/lantern/aetherlantern`, built by `scripts/build-lantern.sh` (optional CI step, never fails the release). Runs like the custom-config Xray hop: `connectLantern` -> `finishCustom` / `connectPsiphonOnly` with Lantern as upstream.
+- Psiphon Conduit (same version): `PsiphonBootstrap` overlay enables in-proxy (`InproxyTunnelProtocolSelectionProbability` 0.5, no protocol limit) only when Psiphon has no upstream.
+- #151: editable MASQUE SNI list (default chatgpt.com), pre-connect test on the current network, next name after a failed MASQUE / MIM / Gool attempt, verified name remembered per network.
+- #117: "Show system apps" in the split-tunnel picker; Captive Portal first.
+- #131: clearer kill-switch message. #134: VPN interface creation retried, real error shown.
+- lyrebird: newest tag, fallback 0.6.1. Psiphon: fork commit 2956a96, fallback previous pin (2.0.44 not used). Arti 0.46 unchanged.
+
 ## 1.7.0 — auto-select on by default, Persian AI errors (same version)
 
 - `CustomConfigStore.State.autoSelect` defaults to `true` (missing key decodes as `true`).

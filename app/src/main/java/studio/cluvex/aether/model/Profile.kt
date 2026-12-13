@@ -314,6 +314,12 @@ data class ConnectionProfile(
     // [Tls24Options] and reach the engine as AETHER_* environment variables.
     /** SNI of the MASQUE handshakes (`--masque-sni`). */
     val masqueSni: String = "",
+    /**
+     * 1.8.0 (ticket #151): the MASQUE server names to try, one per line, in
+     * order. Blank = [MasqueSniList.DEFAULTS]. A non-blank [masqueSni] above
+     * (advanced core settings) still wins and is tried first.
+     */
+    val masqueSniList: String = MasqueSniList.DEFAULT_TEXT,
     /** SNI of the WARP API calls (`--api-sni`). */
     val apiSni: String = "",
     /** HTTP host of the WARP API calls (`--api-host`). */

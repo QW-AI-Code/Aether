@@ -169,6 +169,11 @@
     <string name="apps_search_hint">Search apps</string>
     <string name="apps_done">Done</string>
     <string name="apps_loading">Loading apps\u2026</string>
+    <string name="apps_show_system">Show system apps</string>
+    <string name="apps_system_tag">System app · %1$s</string>
+    <string name="apps_captive_tag">Public Wi-Fi sign-in (Captive Portal) · %1$s</string>
+    <string name="apps_network_tag">Network validation (system) · %1$s</string>
+    <string name="apps_captive_hint">Hotel, airport or café Wi-Fi: pick the sign-in app below (with Show system apps, also the network components) with Split tunneling set to “Except selected”, so the login page opens outside the VPN.</string>
     <string name="section_transport">Transport &amp; anti-DPI</string>
     <string name="section_routing">Routing</string>
 
@@ -263,7 +268,8 @@
     <string name="kill_switch_desc">Block all traffic if the tunnel drops unexpectedly, so nothing leaks outside the VPN</string>
     <string name="strict_kill_switch_title">Strict Kill Switch</string>
     <string name="strict_kill_switch_desc">Keep blocking even after a manual disconnect, until you lift it</string>
-    <string name="state_killswitch">Kill switch active - traffic blocked</string>
+    <string name="state_killswitch">Kill switch is on: the tunnel could not be restored, so all internet traffic is blocked to keep your real address hidden. Tap Connect to try again or Disconnect to get the internet back without the VPN.</string>
+    <string name="state_killswitch_strict">Strict kill switch is on: all internet traffic stays blocked, even after Disconnect, until the tunnel is back. Tap Connect to try again, or turn off Strict Kill Switch in Settings to lift the block.</string>
     <string name="ipv6_leak_title">IPv6 Leak Protection</string>
     <string name="ipv6_leak_desc">Route IPv6 traffic through the tunnel as well</string>
     <string name="smart_reconnect_title">Smart Reconnect</string>
@@ -989,7 +995,7 @@
     <!-- Core 2.4.0 TLS / API options (ported from the Windows build) -->
     <string name="tls24_names_caption">Server names (SNI)</string>
     <string name="masque_sni_label">MASQUE server name</string>
-    <string name="masque_sni_help">The name the MASQUE handshakes put in their ClientHello. Empty = core default.</string>
+    <string name="masque_sni_help">The name the MASQUE handshakes put in their ClientHello. Tried before the list in Settings > Connection. Empty = use that list (default chatgpt.com).</string>
     <string name="api_sni_label">API server name (SNI)</string>
     <string name="api_sni_help">The server name the ClientHello of those API calls sends.</string>
     <string name="api_host_label">API host</string>
@@ -1102,4 +1108,25 @@
     <!-- 1.7.0 (same version): the smart connection gate replaced "Verify connection". -->
     <string name="smart_gate_title">Smart connection gate</string>
     <string name="smart_gate_desc">Always on, nothing to set. Connected is shown only after real data has crossed the tunnel, usually within a second, so a fake connection cannot pass. The old optional verification is gone: it kept MASQUE from connecting and made connects slow.</string>
+    <!-- 1.8.0 (#151): MASQUE server name (SNI) list, Settings -> Connection -->
+    <string name="sni_list_caption">MASQUE server name (SNI)</string>
+    <string name="sni_list_label">Server names to try, one per line</string>
+    <string name="sni_list_help">%1$d names. Before connecting they are tested on this network; blocked ones move to the end and a failed attempt tries the next one.</string>
+    <string name="sni_list_empty_uses_default">The list is empty, so the default names are used (chatgpt.com first).</string>
+    <string name="sni_list_invalid">Not a server name, ignored: %1$s</string>
+    <string name="sni_list_add_suggested">Add suggested names</string>
+    <string name="sni_list_restore_default">Restore defaults</string>
+    <string name="sni_list_verified">Verified on this network: %1$s</string>
+    <string name="sni_list_not_verified">No name has been verified on this network yet.</string>
+    <string name="sni_list_blocked">Blocked on this network (tried last): %1$s</string>
+    <string name="sni_list_footer">Example: chatgpt.com, speed.cloudflare.com, www.speedtest.net, each on its own line. The name that really carried traffic is remembered for each network.</string>
+    <string name="err_tun_establish">Android did not create the VPN interface after %1$d tries: %2$s</string>
+    <string name="err_tun_revoked">Android refused to create the VPN interface. Another VPN app may be active or the VPN permission was revoked. Open Android Settings &gt; Network &gt; VPN, turn off other VPN apps and \"Always-on VPN\" for them, then connect again.</string>
+
+    <!-- 1.8.0 (same version): Lantern modes -->
+    <string name="backend_help_lantern">Lantern alone, without the Aether tunnel. Lantern\'s open-source core finds its own free servers (no account, no server to enter) and reaches them through its own anti-censorship fetcher. Your exit is a Lantern server. Experimental.</string>
+    <string name="backend_help_lantern_psiphon">Two hops: Lantern connects first, then Psiphon is dialled through it. Your exit IP is Psiphon\'s, and the network you are on sees only Lantern. Use it where Psiphon cannot get out by itself. Experimental.</string>
+    <string name="chain_core_lantern_desc">Lantern network, free servers it finds itself</string>
+    <string name="lantern_err_no_core">This build has no Lantern core (liblantern.so). Pick another mode, or install a build whose release notes list Lantern.</string>
+    <string name="lantern_err_not_ready">Lantern could not reach its network on this connection. Try Lantern \u2192 Psiphon, another mode, or another network.</string>
 </resources>

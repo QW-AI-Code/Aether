@@ -16,12 +16,15 @@
 #                    runs for --psiphon (core 2.1.0), built by the engine's own
 #                    psiphon-build.sh as a static linux ELF (upstream's Android
 #                    recipe). Required: the app's two Psiphon modes need it.
+#   liblantern.so <- 1.8.0: Lantern's open-source core (radiance, novpn build)
+#                    with Aether's launcher, built by scripts/build-lantern.sh.
+#                    Optional: a failed build is skipped, never fatal.
 #   libpt-lyrebird.so <- the obfs4/meek_lite/webtunnel pluggable transport, only
 #                    needed for Tor BRIDGES. Optional: skipped with a warning when
 #                    no Go toolchain is present, and the app degrades to Tor
 #                    without bridges (it says so in the log).
 #
-# Usage:  build-natives.sh [hev|aether|pt|psiphon|all]   (default: all)
+# Usage:  build-natives.sh [hev|aether|pt|psiphon|xray|lantern|all]   (default: all)
 #
 # Requires: ANDROID_NDK_HOME, rustup android targets, cargo-ndk.
 #           `pt` additionally needs Go >= 1.21.
@@ -68,7 +71,10 @@ AETHER_FEATURES="${AETHER_FEATURES:-tor}"
 # can be moved, and this binary is one of the things standing between a user and
 # a network that watches them.
 LYREBIRD_REPO="${LYREBIRD_REPO:-https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird.git}"
-LYREBIRD_REF="${LYREBIRD_REF:-lyrebird-0.6.1}"
+# 1.8.0: "latest" = the newest release tag upstream; lyrebird-0.6.1 stays the
+# fallback when that tag cannot be fetched or does not build.
+LYREBIRD_REF="${LYREBIRD_REF:-latest}"
+LYREBIRD_FALLBACK_REF="${LYREBIRD_FALLBACK_REF:-lyrebird-0.6.1}"
 
 if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "${ANDROID_NDK_HOME}" ]; then
   echo "ERROR: ANDROID_NDK_HOME is not set or does not exist." >&2
@@ -241,7 +247,10 @@ build_hev() {
       JNI_OnLoad \
       Java_studio_cluvex_aether_core_TProxyService_TProxyStartService \
       Java_studio_cluvex_aether_core_TProxyService_TProxyStopService \
-      Java_studio_cluvex_aether_core_TProxyService_TProxyGetStats; do
+      Java_studio_cluvex_aether_core_TProxyService_TProxyGetStats \
+      Java_studio_cluvex_aether_core_TProxyService_TProxyIsRunning \
+      Java_studio_cluvex_aether_core_TProxyService_TProxyLastExit \
+      Java_studio_cluvex_aether_core_TProxyService_TProxyExitCount; do
       if ! grep -qw "${sym}" <<<"${bridgesyms}"; then
         echo "ERROR: [${abi}] libaethertun.so lacks ${sym} — Kotlin externals would not resolve." >&2
         exit 1
@@ -550,13 +559,30 @@ build_pt() {
     return 0
   fi
 
-  local src="${NATIVE_DIR}/lyrebird"
-  if [ ! -d "${src}/.git" ]; then
-    echo "==> [pt] cloning lyrebird ${LYREBIRD_REF}"
-    rm -rf "${src}"
-    git clone --quiet --depth 1 --branch "${LYREBIRD_REF}" "${LYREBIRD_REPO}" "${src}"
+  # 1.8.0: upstream changed its tag names (`lyrebird-0.8.1`, then plain
+  # `0.9.0`), so every candidate is tried in each spelling, newest first, and
+  # the pinned fallback last.
+  lyrebird_forms() {
+    local v="${1#lyrebird-}"; v="${v#v}"
+    printf '%s\n' "$1" "lyrebird-${v}" "${v}" "v${v}" | awk '!seen[$0]++'
+  }
+  lyrebird_latest() {
+    git ls-remote --tags --refs "${LYREBIRD_REPO}" 2>/dev/null \
+      | sed 's#.*refs/tags/##' \
+      | awk '{ v=$0; sub(/^lyrebird-/, "", v); sub(/^v/, "", v); if (v ~ /^[0-9]+\.[0-9]+\.[0-9]+$/) print v " " $0 }' \
+      | sort -V -k1,1 | tail -n 1 | cut -d' ' -f2
+  }
+  local primary="${LYREBIRD_REF}"
+  if [ "${primary}" = "latest" ] || [ -z "${primary}" ]; then
+    primary="$(lyrebird_latest || true)"
+    if [ -n "${primary}" ]; then
+      echo "==> [pt] newest lyrebird tag upstream: ${primary}"
+    else
+      echo "==> [pt] could not list lyrebird tags - using ${LYREBIRD_FALLBACK_REF}"
+    fi
   fi
-  echo "    lyrebird revision: $(cd "${src}" && git rev-parse --short HEAD)"
+  local candidates
+  candidates="$( { [ -n "${primary}" ] && lyrebird_forms "${primary}"; lyrebird_forms "${LYREBIRD_FALLBACK_REF}"; } | awk '!seen[$0]++')"
 
   build_pt_abi() {
     local abi="$1" goarch="$2" cc_prefix="$3"
@@ -574,13 +600,35 @@ build_pt() {
           -ldflags "-s -w" \
           -o "${JNI_DIR}/${abi}/libpt-lyrebird.so" \
           ./cmd/lyrebird
-    )
+    ) || return 1
     echo "    installed libpt-lyrebird.so for ${abi}"
   }
 
-  build_pt_abi "arm64-v8a"   "arm64" "aarch64-linux-android"
-  build_pt_abi "armeabi-v7a" "arm"   "armv7a-linux-androideabi"
-  build_pt_abi "x86_64"      "amd64" "x86_64-linux-android"
+  local ref src built=""
+  for ref in ${candidates}; do
+    src="${NATIVE_DIR}/lyrebird-${ref}"
+    if [ ! -d "${src}/.git" ]; then
+      echo "==> [pt] cloning lyrebird ${ref}"
+      rm -rf "${src}"
+      if ! git clone --quiet --depth 1 --branch "${ref}" "${LYREBIRD_REPO}" "${src}" 2>/dev/null; then
+        echo "    tag ${ref} not found - next form"
+        continue
+      fi
+    fi
+    echo "    lyrebird revision: $(cd "${src}" && git rev-parse --short HEAD)"
+    if ( build_pt_abi "arm64-v8a"   "arm64" "aarch64-linux-android" &&
+         build_pt_abi "armeabi-v7a" "arm"   "armv7a-linux-androideabi" &&
+         build_pt_abi "x86_64"      "amd64" "x86_64-linux-android" ); then
+      built="${ref}"
+      break
+    fi
+    echo "::warning::[pt] lyrebird ${ref} did not build (Go toolchain too old?) - trying the next candidate"
+  done
+  if [ -z "${built}" ]; then
+    echo "==> [pt] no lyrebird candidate could be fetched and built (${candidates//$'\n'/, }) - SKIPPING." >&2
+    return 0
+  fi
+  echo "==> [pt] lyrebird ${built} installed for all ABIs"
 }
 
 # ============================================================================
@@ -608,20 +656,49 @@ build_psiphon() {
     echo "ERROR: building libpsiphon.so needs Go (set AETHER_ALLOW_NO_PSIPHON=1 to skip)." >&2
     exit 1
   fi
+  # 1.8.0: the compatible fork commit 2956a96 (QUIC noise profiles on top of
+  # the previous pin). The vendored core's psiphon-build.sh is NOT edited (the
+  # core stays pristine); a temporary copy gets the new pin, and - unlike the
+  # original, which silently builds the branch head when its pin is not in the
+  # shallow clone - fetches that exact commit or fails. A failure falls back to
+  # the core's own script, i.e. the previous pin. Psiphon 2.0.44 (upstream) is
+  # deliberately NOT used: it lacks the CDN-fronted transports Aether needs.
+  local pin="${PSIPHON_COMMIT:-2956a96b56fe09b99e72a8eb4bed3e79d29e3543}"
+  local pinned_script
+  pinned_script="$(mktemp)"
+  sed -e "s/^commit=\"[0-9a-f]\{40\}\"$/commit=\"${pin}\"/" \
+      -e 's/^git -C "\$src" checkout --quiet "\$commit" 2>\/dev\/null ||$/{ git -C "$src" fetch --quiet --depth 1 origin "$commit" 2>\/dev\/null; git -C "$src" checkout --quiet "$commit" 2>\/dev\/null; } ||/' \
+      -e 's/^    echo "psiphon-build: pinned commit is gone, using \$branch as it stands" >&2$/    { echo "psiphon-build: pinned commit $commit is not available" >\&2; exit 1; }/' \
+      "${script}" > "${pinned_script}"
+  if ! grep -q "^commit=\"${pin}\"$" "${pinned_script}" ||
+     ! grep -q 'is not available' "${pinned_script}"; then
+    echo "::warning::[psiphon] could not apply the ${pin:0:7} pin to psiphon-build.sh - using the core's own pin" >&2
+    cp "${script}" "${pinned_script}"
+  fi
+
   build_psiphon_abi() {
-    local abi="$1" goarch="$2" goarm="$3" tmp
+    local abi="$1" goarch="$2" goarm="$3" use="$4" tmp
     tmp="$(mktemp -d)"
     echo "==> [psiphon] building psiphon-tunnel-core for ${abi} (linux/${goarch}${goarm:+ v${goarm}})"
-    bash "${script}" linux "${goarch}" "${tmp}" "${goarm}"
+    bash "${use}" linux "${goarch}" "${tmp}" "${goarm}" || { rm -rf "${tmp}"; return 1; }
     mkdir -p "${JNI_DIR}/${abi}"
     cp "${tmp}/psiphon-tunnel-core" "${JNI_DIR}/${abi}/libpsiphon.so"
     chmod 755 "${JNI_DIR}/${abi}/libpsiphon.so"
     rm -rf "${tmp}"
     echo "    installed libpsiphon.so for ${abi}"
   }
-  build_psiphon_abi "arm64-v8a"   "arm64" ""
-  build_psiphon_abi "armeabi-v7a" "arm"   "7"
-  build_psiphon_abi "x86_64"      "amd64" ""
+  build_psiphon_all() {
+    build_psiphon_abi "arm64-v8a"   "arm64" ""  "$1" &&
+    build_psiphon_abi "armeabi-v7a" "arm"   "7" "$1" &&
+    build_psiphon_abi "x86_64"      "amd64" ""  "$1"
+  }
+  if build_psiphon_all "${pinned_script}"; then
+    echo "==> [psiphon] built from the fork commit ${pin:0:7}"
+  else
+    echo "::warning::[psiphon] commit ${pin:0:7} did not build - falling back to the core's previous pin" >&2
+    build_psiphon_all "${script}" || { echo "ERROR: psiphon-tunnel-core did not build at either pin." >&2; rm -f "${pinned_script}"; exit 1; }
+  fi
+  rm -f "${pinned_script}"
 }
 
 # ============================================================================
@@ -685,8 +762,9 @@ case "${TARGET}" in
   pt)     build_pt ;;
   psiphon) build_psiphon ;;
   xray)   build_xray; bash "${SCRIPT_DIR}/build-xray-pinned.sh" ;;
+  lantern) bash "${SCRIPT_DIR}/build-lantern.sh" ;;
   all)    build_hev; build_aether; build_pt; build_psiphon; build_xray; bash "${SCRIPT_DIR}/build-xray-pinned.sh" ;;
-  *) echo "Usage: build-natives.sh [hev|aether|pt|psiphon|xray|all]" >&2; exit 2 ;;
+  *) echo "Usage: build-natives.sh [hev|aether|pt|psiphon|xray|lantern|all]" >&2; exit 2 ;;
 esac
 
 echo "==> Done (${TARGET}). Installed libs:"

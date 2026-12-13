@@ -62,6 +62,34 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- 1.8.0 (#117): "Show system apps" in the split-tunnel picker. Still no
+             QUERY_ALL_PACKAGES: only the Captive Portal sign-in app (pinned first,
+             the one a hotel / airport Wi-Fi login needs outside the tunnel) and a
+             short list of system components people actually exclude are made
+             visible, plus whatever handles the captive-portal intent. -->
+        <intent>
+            <action android:name="android.net.conn.CAPTIVE_PORTAL" />
+        </intent>
+        <package android:name="com.android.captiveportallogin" />
+        <package android:name="com.google.android.captiveportallogin" />
+        <package android:name="com.android.networkstack" />
+        <package android:name="com.google.android.networkstack" />
+        <!-- 1.8.0 (#117): the rest of Android's network-validation components, so they
+             can be selected for bypass too (InProcessNetworkStack, Tethering). Sign-in
+             apps of other manufacturers are covered by the CAPTIVE_PORTAL intent above. -->
+        <package android:name="com.android.networkstack.inprocess" />
+        <package android:name="com.android.networkstack.tethering" />
+        <package android:name="com.google.android.networkstack.tethering" />
+        <package android:name="com.android.vending" />
+        <package android:name="com.google.android.gms" />
+        <package android:name="com.google.android.gsf" />
+        <package android:name="com.android.providers.downloads" />
+        <package android:name="com.google.android.webview" />
+        <package android:name="com.android.webview" />
+        <package android:name="com.android.phone" />
+        <package android:name="com.android.mms.service" />
+        <package android:name="com.google.android.apps.messaging" />
+        <package android:name="com.google.android.projection.gearhead" />
     </queries>
 
     <application

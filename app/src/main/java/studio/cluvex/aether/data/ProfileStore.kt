@@ -86,6 +86,7 @@ class ProfileStore(private val context: Context) {
         val apiAddress = stringPreferencesKey("apiAddress")
         // Core 2.4.0 TLS / API options
         val masqueSni = stringPreferencesKey("masqueSni")
+        val masqueSniList = stringPreferencesKey("masqueSniList")
         val apiSni = stringPreferencesKey("apiSni")
         val apiHost = stringPreferencesKey("apiHost")
         val tls13Ciphers = stringPreferencesKey("tls13Ciphers")
@@ -203,6 +204,7 @@ class ProfileStore(private val context: Context) {
             tlsVerify = prefs[Keys.tlsVerify] ?: false,
             apiAddress = prefs[Keys.apiAddress] ?: "",
             masqueSni = prefs[Keys.masqueSni] ?: "",
+            masqueSniList = prefs[Keys.masqueSniList] ?: studio.cluvex.aether.model.MasqueSniList.DEFAULT_TEXT,
             apiSni = prefs[Keys.apiSni] ?: "",
             apiHost = prefs[Keys.apiHost] ?: "",
             tls13Ciphers = prefs[Keys.tls13Ciphers] ?: "",
@@ -296,6 +298,7 @@ class ProfileStore(private val context: Context) {
             prefs[Keys.tlsVerify] = profile.tlsVerify
             prefs[Keys.apiAddress] = profile.apiAddress
             prefs[Keys.masqueSni] = profile.masqueSni
+            prefs[Keys.masqueSniList] = profile.masqueSniList
             prefs[Keys.apiSni] = profile.apiSni
             prefs[Keys.apiHost] = profile.apiHost
             prefs[Keys.tls13Ciphers] = profile.tls13Ciphers

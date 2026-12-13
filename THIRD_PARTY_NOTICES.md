@@ -3,7 +3,7 @@
 AetherMobile is distributed under AGPL-3.0-or-later. This release includes or builds against:
 
 - Psiphon Tunnel Core Android 2.0.39. Its AAR and native components retain their upstream licenses and notices.
-- hev-socks5-tunnel, Apache-2.0 / MIT.
+- hev-socks5-tunnel 2.20.0, Apache-2.0 / MIT.
 
 Do not remove upstream copyright or license files when redistributing binaries or modified source. AGPL source-offer obligations still apply to distributed builds and network deployments.
 
@@ -62,3 +62,11 @@ cancellation/socket cleanup, boundary validation, no verbose probe logging,
 Aether's Xray measurement adapter, protected store updates, and Compose integration
 are Aether-specific adaptations. Scanner discovery TLS is isolated from authenticated
 proxy traffic; no scanner-evasion padding is included.
+
+## Lantern (1.8.0)
+- radiance (GPL-3.0), Lantern's open-source client core,
+  https://github.com/getlantern/radiance, built from commit
+  `3b8106bd4142326a3202a7a4ff510d7435eab9fd` with the `novpn` tag by
+  `scripts/build-lantern.sh` and shipped as `liblantern.so`, together with
+  Aether's launcher `native/lantern/aetherlantern/main.go` (GPL-3.0). Lantern's
+  servers, user registration and configuration service are operated by Lantern.

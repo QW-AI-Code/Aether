@@ -163,6 +163,11 @@
     <string name="apps_search_hint">جستجوی برنامه‌ها</string>
     <string name="apps_done">تمام</string>
     <string name="apps_loading">در حال بارگذاری برنامه‌ها…</string>
+    <string name="apps_show_system">نمایش برنامه‌های سیستمی</string>
+    <string name="apps_system_tag">برنامهٔ سیستمی · %1$s</string>
+    <string name="apps_captive_tag">ورود به ⁨Wi-Fi⁩ عمومی (⁨Captive Portal⁩) · %1$s</string>
+    <string name="apps_network_tag">اعتبارسنجی شبکه (سیستمی) · %1$s</string>
+    <string name="apps_captive_hint">برای ⁨Wi-Fi⁩ هتل، فرودگاه یا کافه: برنامهٔ ورود را از فهرست زیر (و با «نمایش برنامه‌های سیستمی»، اجزای شبکه را هم) انتخاب کنید و «تونل تفکیکی» را روی «به‌جز انتخاب‌شده‌ها» بگذارید تا صفحهٔ ورود بیرون از ⁨VPN⁩ باز شود.</string>
     <string name="section_transport">انتقال و ضد-⁨DPI⁩</string>
     <string name="section_routing">مسیریابی</string>
 
@@ -256,7 +261,8 @@
     <string name="kill_switch_desc">در صورت قطع غیرمنتظره تونل، کل ترافیک مسدود می‌شود تا هیچ نشتی خارج از ⁨VPN⁩ رخ ندهد</string>
     <string name="strict_kill_switch_title">کیل سوییچ سخت‌گیرانه</string>
     <string name="strict_kill_switch_desc">حتی پس از قطع دستی هم مسدودسازی ادامه می‌یابد تا زمانی که خودتان آن را لغو کنید</string>
-    <string name="state_killswitch">کیل سوییچ فعال است - ترافیک مسدود شد</string>
+    <string name="state_killswitch">کیل سوییچ فعال است: تونل دوباره برقرار نشد، پس همهٔ ترافیک اینترنت مسدود شده تا آی‌پی واقعی شما لو نرود. برای تلاش دوباره «اتصال» را بزنید، یا با «قطع اتصال» اینترنت را بدون ⁨VPN⁩ برگردانید.</string>
+    <string name="state_killswitch_strict">کیل سوییچ سخت‌گیرانه فعال است: همهٔ ترافیک اینترنت حتی بعد از «قطع اتصال» مسدود می‌ماند تا تونل برگردد. برای تلاش دوباره «اتصال» را بزنید، یا کیل سوییچ سخت‌گیرانه را در تنظیمات خاموش کنید تا مسدودسازی برداشته شود.</string>
     <string name="ipv6_leak_title">محافظت در برابر نشت ⁨IPv6⁩</string>
     <string name="ipv6_leak_desc">ترافیک ⁨IPv6⁩ نیز از داخل تونل عبور می‌کند</string>
     <string name="smart_reconnect_title">اتصال مجدد هوشمند</string>
@@ -621,7 +627,7 @@
     <string name="protocol_auto_race">در این حالت، «هوشمند» وایرگارد و ⁨MASQUE⁩ را هم‌زمان و از یک لحظه تست می‌کند، پینگ و سرعت هر مسیر سالم را می‌سنجد، به بهترین مسیر وصل می‌شود و آن را برای این شبکه به خاطر می‌سپارد.</string>
     <string name="protocol_auto_ladder">روی این بک‌اند، «هوشمند» مسیرها را یکی‌یکی امتحان می‌کند. مسابقهٔ موازی به بک‌اند سادهٔ اتر و انتخاب خودکار اندپوینت نیاز دارد.</string>
     <!-- 1.4.0-r5: VPN sharing rewrite -->
-    <string name="share_status_live">اشتراک فعال · ⁨%1$d⁩ اتصال</string>
+    <string name="share_status_live">اشتراک فعال · %1$d اتصال</string>
     <string name="share_off_hint">اشتراک‌گذاری را روشن کنید و حالت را انتخاب کنید؛ آدرس‌هایی که باید در دستگاه دیگر وارد شوند اینجا نمایش داده می‌شوند.</string>
     <string name="share_mode_title">حالت اشتراک‌گذاری</string>
     <string name="share_mode_home">وای‌فای خانگی</string>
@@ -660,7 +666,7 @@
     <string name="share_auth_edit">ویرایش</string>
     <string name="share_auth_edit_title">نام کاربری و رمز اشتراک</string>
     <string name="share_auth_bad_user">نام کاربری: ۱ تا ۶۴ نویسهٔ لاتین، بدون فاصله و «:».</string>
-    <string name="share_auth_short_pass">رمز باید دست‌کم ⁨%1$d⁩ نویسهٔ لاتین باشد.</string>
+    <string name="share_auth_short_pass">رمز باید دست‌کم %1$d نویسهٔ لاتین باشد.</string>
     <string name="share_auth_saved">مشخصات ذخیره شد</string>
     <string name="share_auth_save">ذخیره</string>
     <string name="share_auth_cancel">انصراف</string>
@@ -678,11 +684,11 @@
     <!-- Zero Trust: اول وارد شو، بعد وصل شو (۱.۴.۰-r9) -->
     <string name="zt_need_team">برای ورود، یا برای دیدن اینکه این دستگاه از قبل عضو است یا نه، اول نام تیم را در بالا وارد کنید.</string>
     <string name="zt_checking">در حال بررسی عضویت این دستگاه…</string>
-    <string name="zt_enrolled">این دستگاه از قبل عضو ⁨%1$s⁩ است. برای وصل شدن ورود لازم نیست.</string>
+    <string name="zt_enrolled">این دستگاه از قبل عضو %1$s است. برای وصل شدن ورود لازم نیست.</string>
     <string name="zt_forget">حذف عضویت این دستگاه</string>
     <string name="zt_forget_desc">فقط عضویت ذخیره‌شده برای همین تیم را پاک می‌کند و اتصال بعدی دوباره عضو می‌شود. وقتی سازمان این دستگاه را حذف کرده، یا می‌خواهید با کاربر دیگری عضو شوید، از این استفاده کنید.</string>
     <string name="zt_forget_title">عضویت حذف شود؟</string>
-    <string name="zt_forget_body">هویت ذخیره‌شدهٔ این گوشی در ⁨%1$s⁩ پاک می‌شود و اتصال بعدی به‌عنوان یک دستگاه تازه دوباره عضو سازمان می‌شود. ‏⁨WARP⁩ شخصی و تیم‌های دیگر دست نمی‌خورند. این کار برگشت‌پذیر نیست.</string>
+    <string name="zt_forget_body">هویت ذخیره‌شدهٔ این گوشی در %1$s پاک می‌شود و اتصال بعدی به‌عنوان یک دستگاه تازه دوباره عضو سازمان می‌شود. ‏⁨WARP⁩ شخصی و تیم‌های دیگر دست نمی‌خورند. این کار برگشت‌پذیر نیست.</string>
     <string name="zt_forget_ok">حذف</string>
     <string name="zt_forget_done">عضویت حذف شد. اتصال بعدی دوباره عضو می‌شود.</string>
     <string name="zt_forget_busy">اول اتصال را قطع کنید: تونلِ روشن از همین عضویت استفاده می‌کند.</string>
@@ -692,9 +698,9 @@
     <string name="zt_service_pending">هنوز عضو نیست. اتصال بعدی با توکن سرویسِ بالا و بدون دخالت شما عضو می‌شود.</string>
 
     <string name="zt_signin_none">هنوز وارد نشده‌اید. اگر الان وارد شوید، اتصال برای پرسیدن کد متوقف نمی‌شود. اگر این کار را نکنید، کد در حین اتصال پرسیده می‌شود.</string>
-    <string name="zt_signin_other">ورود ذخیره‌شده برای ⁨%1$s⁩ در تیم ⁨%2$s⁩ است، نه نشانی و تیمِ بالا. از آن استفاده نمی‌شود: دوباره وارد شوید.</string>
+    <string name="zt_signin_other">ورود ذخیره‌شده برای %1$s در تیم ⁨%2$s⁩ است، نه نشانی و تیمِ بالا. از آن استفاده نمی‌شود: دوباره وارد شوید.</string>
     <string name="zt_signin_expired">اعتبار ورود شما تمام شده. پیش از وصل شدن دوباره وارد شوید، وگرنه کد در حین اتصال پرسیده می‌شود.</string>
-    <string name="zt_signin_ready">با ⁨%1$s⁩ وارد شده‌اید. اتصال بعدی بدون پرسیدن کد این دستگاه را عضو می‌کند.</string>
+    <string name="zt_signin_ready">با %1$s وارد شده‌اید. اتصال بعدی بدون پرسیدن کد این دستگاه را عضو می‌کند.</string>
     <plurals name="zt_signin_left_minutes">
         <item quantity="one">ورود تا %1$d دقیقهٔ دیگر معتبر است: پیش از آن وصل شوید.</item>
         <item quantity="other">ورود تا %1$d دقیقهٔ دیگر معتبر است: پیش از آن وصل شوید.</item>
@@ -718,9 +724,9 @@
     <string name="zt_signed_in">وارد شدید. حالا وصل شوید تا عضو سازمان شوید.</string>
     <string name="zt_signed_out">ورود فراموش شد.</string>
 
-    <string name="zt_dlg_title">ورود به ⁨%1$s⁩</string>
-    <string name="zt_dlg_sending">در حال درخواست از سازمان برای ارسال کد به ⁨%1$s⁩…</string>
-    <string name="zt_dlg_code_body">یک کد یک‌بارمصرف به ⁨%1$s⁩ ایمیل شد. برای ورود، آن را اینجا وارد کنید.</string>
+    <string name="zt_dlg_title">ورود به %1$s</string>
+    <string name="zt_dlg_sending">در حال درخواست از سازمان برای ارسال کد به %1$s…</string>
+    <string name="zt_dlg_code_body">یک کد یک‌بارمصرف به %1$s ایمیل شد. برای ورود، آن را اینجا وارد کنید.</string>
     <string name="zt_dlg_rejected">آن کد پذیرفته نشد. تلاش %1$d از %2$d.</string>
     <string name="zt_dlg_exhausted">این کد هم پذیرفته نشد. یک کد تازه بخواهید و دوباره امتحان کنید.</string>
     <string name="zt_dlg_resent">کد تازه در راه است. فقط جدیدترین کد کار می‌کند.</string>
@@ -740,7 +746,7 @@
     <string name="zt_err_no_otp">این سازمان ورود با کد ایمیلی را ارائه نمی‌کند. از مدیر آن بپرسید، یا به‌جایش از توکن سرویس یا توکن عضویت استفاده کنید.</string>
     <string name="zt_err_refused">کلادفلر درخواست را رد کرد (⁨HTTP %1$d⁩). نام تیم را بررسی کنید، و اینکه این نشانی اجازهٔ عضویت دارد.</string>
     <string name="zt_err_no_nonce">کد فرستاده شد، ولی در پاسخ کلادفلر چیزی که ورود لازم دارد نبود. دوباره امتحان کنید؛ اگر تکرار شد، صفحهٔ ورود تغییر کرده است.</string>
-    <string name="zt_err_network">دسترسی به ⁨%1$s⁩ ممکن نشد (⁨%2$s⁩). اتصال را بررسی کنید و دوباره امتحان کنید. اگر کلادفلر فقط از راه پروکسی بالادستیِ شما در دسترس است، از ورود در اینجا بگذرید: کدی که در حین اتصال پرسیده می‌شود از همان پروکسی می‌گذرد.</string>
+    <string name="zt_err_network">دسترسی به %1$s ممکن نشد (⁨%2$s⁩). اتصال را بررسی کنید و دوباره امتحان کنید. اگر کلادفلر فقط از راه پروکسی بالادستیِ شما در دسترس است، از ورود در اینجا بگذرید: کدی که در حین اتصال پرسیده می‌شود از همان پروکسی می‌گذرد.</string>
     <string name="zt_err_expired_on_arrival">کلادفلر توکنی داد که از همین حالا منقضی است. درست بودن تاریخ و ساعت گوشی را بررسی کنید و دوباره وارد شوید.</string>
     <string name="zt_err_store">وارد شدید، ولی این گوشی نتوانست نتیجه را به‌صورت امن ذخیره کند، پس چیزی ذخیره نشد.</string>
 
@@ -959,7 +965,7 @@
     <!-- Core 2.4.0 TLS / API options (ported from the Windows build) -->
     <string name="tls24_names_caption">نام سرور (⁨SNI⁩)</string>
     <string name="masque_sni_label">نام سرور ⁨MASQUE⁩</string>
-    <string name="masque_sni_help">نامی که دست‌دهی‌های ⁨MASQUE⁩ در ⁨ClientHello⁩ می‌گذارند. خالی = پیش‌فرض هسته.</string>
+    <string name="masque_sni_help">نامی که دست‌دهی‌های ⁨MASQUE⁩ در ⁨ClientHello⁩ می‌گذارند. پیش از فهرست «تنظیمات ← اتصال» امتحان می‌شود. خالی = همان فهرست (پیش‌فرض ⁨chatgpt.com⁩).</string>
     <string name="api_sni_label">نام سرور ⁨API⁩ (⁨SNI⁩)</string>
     <string name="api_sni_help">نام سروری که ⁨ClientHello⁩ آن فراخوانی‌های ⁨API⁩ می‌فرستد.</string>
     <string name="api_host_label">هاست ⁨API⁩</string>
@@ -1072,4 +1078,25 @@
     <!-- 1.7.0 (same version): the smart connection gate replaced "Verify connection". -->
     <string name="smart_gate_title">دروازهٔ هوشمند اتصال</string>
     <string name="smart_gate_desc">همیشه فعال است و تنظیمی لازم ندارد. «متصل» فقط وقتی نشان داده می‌شود که داده واقعاً از تونل رد و بدل شده باشد؛ معمولاً در کمتر از یک ثانیه. پس اتصال فیک ممکن نیست. گزینهٔ قدیمی راستی‌آزمایی حذف شد: باعث می‌شد ⁨MASQUE⁩ وصل نشود و اتصال‌ها کند شوند.</string>
+    <!-- 1.8.0 (#151): فهرست نام سرور MASQUE (SNI) در تنظیمات ← اتصال -->
+    <string name="sni_list_caption">نام سرور ⁨MASQUE⁩ ⁨(SNI)⁩</string>
+    <string name="sni_list_label">نام‌هایی که امتحان می‌شوند، هرکدام در یک خط</string>
+    <string name="sni_list_help">‏%1$d نام. پیش از اتصال روی همین شبکه تست می‌شوند؛ نام‌های مسدود به انتهای فهرست می‌روند و اگر تلاشی شکست بخورد، نام بعدی امتحان می‌شود.</string>
+    <string name="sni_list_empty_uses_default">فهرست خالی است، پس نام‌های پیش‌فرض استفاده می‌شوند (اول ⁨chatgpt.com⁩).</string>
+    <string name="sni_list_invalid">نام سرور معتبر نیست و نادیده گرفته شد: %1$s</string>
+    <string name="sni_list_add_suggested">افزودن نام‌های پیشنهادی</string>
+    <string name="sni_list_restore_default">بازگردانی پیش‌فرض</string>
+    <string name="sni_list_verified">تأییدشده روی این شبکه: %1$s</string>
+    <string name="sni_list_not_verified">هنوز هیچ نامی روی این شبکه تأیید نشده است.</string>
+    <string name="sni_list_blocked">روی این شبکه مسدود است (آخر امتحان می‌شود): %1$s</string>
+    <string name="sni_list_footer">نمونه: ⁨chatgpt.com⁩، ⁨speed.cloudflare.com⁩، ⁨www.speedtest.net⁩، هرکدام در یک خط. نامی که ترافیک واقعی از آن رد شد، برای هر شبکه جداگانه به خاطر سپرده می‌شود.</string>
+    <string name="err_tun_establish">اندروید پس از %1$d بار تلاش رابط ⁨VPN⁩ را نساخت: %2$s</string>
+    <string name="err_tun_revoked">اندروید ساخت رابط ⁨VPN⁩ را رد کرد. احتمالاً برنامهٔ ⁨VPN⁩ دیگری فعال است یا مجوز ⁨VPN⁩ لغو شده. به «تنظیمات اندروید ← شبکه ← ⁨VPN⁩» بروید، برنامه‌های ⁨VPN⁩ دیگر و گزینهٔ «⁨VPN⁩ همیشه روشن» آن‌ها را خاموش کنید و دوباره وصل شوید.</string>
+
+    <!-- 1.8.0 (same version): Lantern modes -->
+    <string name="backend_help_lantern">فقط لنترن، بدون تونل اتر. هستهٔ متن‌باز ⁨Lantern⁩ خودش سرورهای رایگانش را پیدا می‌کند (بدون حساب کاربری و بدون واردکردن سرور) و با روش‌های ضدسانسور خودش به آن‌ها می‌رسد. خروجی شما یک سرور ⁨Lantern⁩ است. آزمایشی.</string>
+    <string name="backend_help_lantern_psiphon">دو هاپ: اول لنترن وصل می‌شود، بعد سایفون از داخل آن وصل می‌شود. آی‌پی خروجی شما مال سایفون است و شبکه‌ای که در آن هستید فقط لنترن را می‌بیند. برای جایی که سایفون خودش نمی‌تواند بیرون برود. آزمایشی.</string>
+    <string name="chain_core_lantern_desc">شبکهٔ لنترن، با سرورهای رایگانی که خودش پیدا می‌کند</string>
+    <string name="lantern_err_no_core">این نسخه هستهٔ لنترن (⁨liblantern.so⁩) را ندارد. حالت دیگری را انتخاب کنید یا نسخه‌ای را نصب کنید که در یادداشت انتشارش لنترن آمده است.</string>
+    <string name="lantern_err_not_ready">لنترن روی این اتصال نتوانست به شبکه‌اش برسد. ⁨Lantern → Psiphon⁩، حالت دیگری یا شبکهٔ دیگری را امتحان کنید.</string>
 </resources>

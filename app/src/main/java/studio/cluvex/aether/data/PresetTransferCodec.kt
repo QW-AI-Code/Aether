@@ -12,7 +12,7 @@ object PresetTransferCodec {
     const val MAX_BYTES = 256 * 1024
 
     /** App versions whose portable preset exports this build accepts. */
-    private val SUPPORTED_APP_VERSIONS = setOf("1.6.0", "1.7.0")
+    private val SUPPORTED_APP_VERSIONS = setOf("1.6.0", "1.7.0", "1.8.0")
     private val privateKeys = setOf("upstream", "teamAuth", "team", "accessId", "accessEmail", "gateway")
     private val allowedKeys = ProfileCodec.encode(ConnectionProfile()).lineSequence()
         .map { it.substringBefore('=') }.filter { it !in privateKeys }.toSet()
@@ -28,7 +28,7 @@ object PresetTransferCodec {
     fun encode(presets: List<ConnectionPreset>): String {
         require(presets.isNotEmpty() && presets.size <= 20) { "Invalid preset count" }
         val text = buildJsonObject {
-            put("schemaVersion", 1); put("appVersion", "1.7.0")
+            put("schemaVersion", 1); put("appVersion", "1.8.0")
             put("presets", JsonArray(presets.map { p -> buildJsonObject {
                 put("name", p.name); put("profile", portable(p.profile))
                 // Only a reference to the custom config (id/name) and routing switches;

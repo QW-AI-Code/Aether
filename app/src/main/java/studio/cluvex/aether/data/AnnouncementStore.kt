@@ -94,8 +94,9 @@ class AnnouncementStore(context: Context) {
          * had ticked "don't show again" for the first 1.7.0 text. r4: the Smart anti-DPI brain, the smart
          * connection gate that replaced "Verify connection", and the damaged-identity (UTF-8) fix. r5: the
          * custom-config switch removed too, and the smart-gate information card.
+         * 1.8.0 (21): a new version, so the revision starts over (empty).
          */
-        const val NEWS_REVISION = " r5"
+        const val NEWS_REVISION = ""
 
         fun versionKey(name: String, code: Int): String = "$name ($code)"
 

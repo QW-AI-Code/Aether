@@ -81,6 +81,7 @@ internal fun coreName(core: Core): String = when (core) {
     Core.AETHER -> "Aether"
     Core.PSIPHON -> "Psiphon"
     Core.TOR -> "Tor"
+    Core.LANTERN -> "Lantern"
 }
 
 @Composable
@@ -89,6 +90,7 @@ private fun coreSummary(core: Core): String = stringResource(when (core) {
     Core.AETHER -> R.string.chain_core_aether_desc
     Core.PSIPHON -> R.string.chain_core_psiphon_desc
     Core.TOR -> R.string.chain_core_tor_desc
+    Core.LANTERN -> R.string.chain_core_lantern_desc
 })
 
 @Composable

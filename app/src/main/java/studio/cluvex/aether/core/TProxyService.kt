@@ -97,4 +97,19 @@ object TProxyService {
     @JvmStatic
     @Suppress("FunctionName")
     external fun TProxyGetStats(): LongArray?
+
+    /** 1.8.0: true while hev's tunnel loop is running on its native thread. */
+    @JvmStatic
+    @Suppress("FunctionName")
+    external fun TProxyIsRunning(): Boolean
+
+    /** 1.8.0: return value of the last hev_socks5_tunnel_main() (0 = clean quit). */
+    @JvmStatic
+    @Suppress("FunctionName")
+    external fun TProxyLastExit(): Int
+
+    /** 1.8.0: number of tunnel loops that have ended since the bridge was loaded. */
+    @JvmStatic
+    @Suppress("FunctionName")
+    external fun TProxyExitCount(): Long
 }

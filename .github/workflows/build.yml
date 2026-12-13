@@ -467,6 +467,17 @@ jobs:
       - name: Fetch Xray core (custom configs)
         run: bash scripts/build-natives.sh xray
 
+      # 1.8.0: Lantern (radiance core, novpn build) as liblantern.so, for the
+      # Lantern and Lantern -> Psiphon modes. Pinned commit, see
+      # scripts/build-lantern.sh. Deliberately NOT allowed to fail the release:
+      # the script itself skips with a warning when the upstream build breaks,
+      # and the app then says "this build has no Lantern core" for those two
+      # modes only. Every other mode is unaffected.
+      - name: Build Lantern core (radiance, optional)
+        continue-on-error: true
+        timeout-minutes: 40
+        run: bash scripts/build-natives.sh lantern
+
       # 1.3.0: builds with `--features tor` (see AETHER_FEATURES in
       # build-natives.sh) and refuses to install an engine that has no Tor in it.
       # There is no rollback path any more: the engine is vendored and never
@@ -938,7 +949,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Validation-Evidence-1.7.0
+          name: Validation-Evidence-1.8.0
           path: ${{ runner.temp }}/Validation_Evidence.zip
           if-no-files-found: warn
 

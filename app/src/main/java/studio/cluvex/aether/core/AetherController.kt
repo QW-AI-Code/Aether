@@ -163,6 +163,8 @@ object ProfileCodec {
         add("apiAddr=${p.apiAddress}")
         // Core 2.4.0 TLS / API options
         add("masqueSni=${p.masqueSni}")
+        // 1.8.0 (#151): one line per name in the store, a comma here.
+        add("sniList=${studio.cluvex.aether.model.MasqueSniList.parse(p.masqueSniList).joinToString(",")}")
         add("apiSni=${p.apiSni}")
         add("apiHost=${p.apiHost}")
         add("tls13=${p.tls13Ciphers}")
@@ -284,6 +286,7 @@ object ProfileCodec {
                 tlsVerify = map["tlsVerify"]?.toBooleanStrictOrNull() ?: d.tlsVerify,
                 apiAddress = map["apiAddr"] ?: d.apiAddress,
                 masqueSni = map["masqueSni"] ?: d.masqueSni,
+                masqueSniList = map["sniList"]?.let { studio.cluvex.aether.model.MasqueSniList.format(studio.cluvex.aether.model.MasqueSniList.parse(it)) } ?: d.masqueSniList,
                 apiSni = map["apiSni"] ?: d.apiSni,
                 apiHost = map["apiHost"] ?: d.apiHost,
                 tls13Ciphers = map["tls13"] ?: d.tls13Ciphers,

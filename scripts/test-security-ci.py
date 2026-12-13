@@ -266,6 +266,53 @@ sys.exit(9)
         self.assertIn('--strict', block)
         self.assertNotIn('continue-on-error', block)
 
+    # 1.8.0 (CI run of 2026-12-10): serde_json 1.0.151 had RUSTSEC-2026-0649/0650/0659.
+    def test_serde_json_floor_is_patched(self):
+        self.lock.write_text('version = 4\n[[package]]\nname = "serde_json"\nversion = "1.0.151"\n')
+        self.assertEqual(self.patch().returncode, 0)
+        self.assertIn('1.0.157', self.lock.read_text())
+        calls = [json.loads(line) for line in (self.root / 'calls').read_text().splitlines()]
+        self.assertEqual(calls, [['update', '--package', 'serde_json@1.0.151', '--precise', '1.0.157']])
+
+    def test_serde_json_newer_not_downgraded(self):
+        self.lock.write_text('version = 4\n[[package]]\nname = "serde_json"\nversion = "1.0.160"\n')
+        self.assertEqual(self.patch().returncode, 0)
+        self.assertFalse((self.root / 'calls').exists())
+
+    def dalek(self, version='4.1.3', release='1.92.0', rustc_status=0, **env):
+        self.lock.write_text('version = 4\n[[package]]\nname = "curve25519-dalek"\n'
+                             f'version = "{version}"\n')
+        rustc = self.root / 'rustc'
+        rustc.write_text('#!/usr/bin/env python3\nimport os, sys\n'
+                         'print("rustc " + os.environ["MOCK_RUSTC"] + " (mock)")\n'
+                         'print("release: " + os.environ["MOCK_RUSTC"])\n'
+                         'sys.exit(int(os.environ["MOCK_RUSTC_STATUS"]))\n')
+        rustc.chmod(0o755)
+        for key in [k for k in self.env if k in ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS',
+                                                  'RUSTC_BOOTSTRAP') or (k.startswith('CARGO_TARGET_')
+                                                                         and k.endswith('_RUSTFLAGS'))]:
+            del self.env[key]
+        self.env.update(MOCK_RUSTC=release, MOCK_RUSTC_STATUS=str(rustc_status), **env)
+        return self.audited_ignores()
+
+    def test_dalek_avx512_excepted_only_on_stable(self):
+        self.assertIn('RUSTSEC-2026-0620', self.dalek())
+        self.assertIn('Toolchain-scoped exception verified', self.summary.read_text())
+
+    def test_dalek_not_excepted_on_nightly(self):
+        self.assertNotIn('RUSTSEC-2026-0620', self.dalek(release='1.93.0-nightly'))
+
+    def test_dalek_not_excepted_without_rustc(self):
+        self.assertNotIn('RUSTSEC-2026-0620', self.dalek(rustc_status=1))
+
+    def test_dalek_not_excepted_when_backend_forced(self):
+        self.assertNotIn('RUSTSEC-2026-0620',
+                         self.dalek(RUSTFLAGS='--cfg curve25519_dalek_backend="unstable_avx512"'))
+        self.assertNotIn('RUSTSEC-2026-0620', self.dalek(RUSTC_BOOTSTRAP='1'))
+
+    def test_dalek_not_excepted_outside_reviewed_range(self):
+        self.assertNotIn('RUSTSEC-2026-0620', self.dalek(version='5.0.0'))
+
     def test_unreviewed_prerelease(self):
         self.versions('0.11.18-rc.1')
         self.assertNotEqual(self.patch().returncode, 0)

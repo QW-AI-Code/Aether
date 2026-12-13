@@ -33,15 +33,78 @@ object HevTunnel {
         // Upstream's TProxyStartService now returns whether the tunnel really
         // started (bad YAML config, invalid fd, …). Surface a hard failure
         // instead of pretending the tunnel is up and "connecting" forever.
+        // 1.8.0: a loop asked to quit by stop() may still be winding down. The
+        // bridge IGNORES a start while one is running, so a quick reconnect used
+        // to end up with no tunnel loop at all. Wait for the old one to finish.
+        val quitDeadline = android.os.SystemClock.elapsedRealtime() + QUIT_WAIT_MS
+        while (nativeRunning() && android.os.SystemClock.elapsedRealtime() < quitDeadline) {
+            Thread.sleep(START_POLL_MS)
+        }
+        if (nativeRunning()) {
+            DiagnosticsLog.w("tunnel", "The previous hev-socks5-tunnel loop has not ended yet; asking it to quit again.")
+            runCatching { TProxyService.TProxyStopService() }
+            Thread.sleep(QUIT_WAIT_MS / 2)
+        }
+        val exitsBefore = exitCount()
         val started = TProxyService.TProxyStartService(configPath, tunFd)
         if (!started) {
             DiagnosticsLog.e("tunnel", "hev-socks5-tunnel refused to start (config/fd rejected)")
             throw IllegalStateException("hev-socks5-tunnel failed to start")
         }
         running = true
+        // 1.8.0: the native thread was spawned, but that alone said nothing about
+        // whether the tunnel loop came up. A loop that dies at once (config, fd,
+        // task system) used to leave a session that reported Connected while not
+        // one device packet was forwarded. Give it a moment and look.
+        val deadline = android.os.SystemClock.elapsedRealtime() + START_CHECK_MS
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            if (exitCount() != exitsBefore) break
+            Thread.sleep(START_POLL_MS)
+        }
+        if (exitCount() != exitsBefore) {
+            running = false
+            val code = lastExit()
+            DiagnosticsLog.e(
+                "tunnel",
+                "hev-socks5-tunnel exited right after starting (code $code) - the device data path is down.",
+            )
+            throw IllegalStateException("hev-socks5-tunnel stopped right after starting (code $code)")
+        }
+        exitsAtStart = exitsBefore
+        DiagnosticsLog.i("tunnel", "hev-socks5-tunnel loop is running (fd=$tunFd).")
     }
 
+    @Volatile
+    private var exitsAtStart = -1L
+
+    private fun nativeRunning(): Boolean = runCatching { TProxyService.TProxyIsRunning() }.getOrDefault(false)
+
+    private fun exitCount(): Long = runCatching { TProxyService.TProxyExitCount() }.getOrDefault(-1L)
+
+    private fun lastExit(): Int = runCatching { TProxyService.TProxyLastExit() }.getOrDefault(Int.MIN_VALUE)
+
     fun isAlive(): Boolean = running
+
+    /**
+     * 1.8.0: true when the tunnel loop we started has ended on its own (not via
+     * [stop]). The SOCKS-side probes cannot see this - they never pass through
+     * hev - so the session monitors ask here. Logs the exit code once.
+     */
+    fun exitedUnexpectedly(): Boolean {
+        if (!running) return false
+        val now = exitCount()
+        if (now < 0 || exitsAtStart < 0 || now == exitsAtStart) return false
+        running = false
+        DiagnosticsLog.e(
+            "tunnel",
+            "hev-socks5-tunnel loop ended on its own (code ${lastExit()}) - rebuilding the data path.",
+        )
+        return true
+    }
+
+    private const val START_CHECK_MS = 1_200L
+    private const val START_POLL_MS = 50L
+    private const val QUIT_WAIT_MS = 2_000L
 
     /**
      * Raw cumulative counters from hev's JNI, or null when the core isn't

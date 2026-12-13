@@ -538,6 +538,11 @@ enum class AiTopic(
         "MASQUE server name (SNI)",
         "The server name the engine puts in the ClientHello of its MASQUE handshakes (engine --masque-sni, core 2.4.0). Empty uses the engine default. Only affects how the handshake looks to the network; the gateway is still the one chosen by the endpoint.",
     ),
+    MASQUE_SNI_LIST(
+        "masqueSniList",
+        "MASQUE server names (SNI list)",
+        "1.8.0: the server names the MASQUE / MIM / Gool handshakes may use, one per line (Settings > Connection). The default is chatgpt.com, then www.chatgpt.com, chat.openai.com, speed.cloudflare.com and www.speedtest.net. Before connecting, each name is tested on the current network and names that are blocked move to the end; when an attempt fails the next name is tried, and the name that carried real traffic is remembered for that network. 'Add suggested names' appends a longer list, 'Restore defaults' brings back the default five. An empty list uses the defaults. A name set under Advanced core settings > MASQUE server name is always tried first.",
+    ),
     API_SNI(
         "apiSni",
         "WARP API server name (SNI)",

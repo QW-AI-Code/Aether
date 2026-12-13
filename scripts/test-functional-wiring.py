@@ -224,9 +224,9 @@ class FunctionalWiring(unittest.TestCase):
 
     def test_version_unchanged(self):
         gradle = (ROOT / 'app/build.gradle.kts').read_text()
-        self.assertIn('versionName = "1.7.0"', gradle)
-        self.assertIn('versionCode = 20', gradle)
-        self.assertEqual('1.7.0', (ROOT / 'PATCHLEVEL').read_text().strip())
+        self.assertIn('versionName = "1.8.0"', gradle)
+        self.assertIn('versionCode = 21', gradle)
+        self.assertEqual('1.8.0', (ROOT / 'PATCHLEVEL').read_text().strip())
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

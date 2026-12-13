@@ -19,7 +19,7 @@ import studio.cluvex.aether.model.TransportBackend
  */
 object ChainBuilderPolicy {
 
-    enum class Core { CONFIG, AETHER, PSIPHON, TOR }
+    enum class Core { CONFIG, AETHER, PSIPHON, TOR, LANTERN }
 
     data class Target(
         /** Engine mode to store in the profile; null keeps the current one. */
@@ -36,6 +36,8 @@ object ChainBuilderPolicy {
         TransportBackend.AETHER_TOR -> listOf(Core.AETHER, Core.TOR)
         TransportBackend.TOR_PSIPHON -> listOf(Core.TOR, Core.PSIPHON)
         TransportBackend.TOR_AETHER -> listOf(Core.TOR, Core.AETHER)
+        TransportBackend.LANTERN -> listOf(Core.LANTERN)
+        TransportBackend.LANTERN_PSIPHON -> listOf(Core.LANTERN, Core.PSIPHON)
     }
 
     fun coresOf(base: ChainBase): List<Core> = when (base) {

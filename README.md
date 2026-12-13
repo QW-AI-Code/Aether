@@ -1,4 +1,4 @@
-> **1.7.0:** [Release notes](.github/release-notes.md) · [Detailed notes](docs/RELEASE_1.7.0.md) · [Changelog](CHANGELOG.md)
+> **1.8.0:** [Release notes](.github/release-notes.md) · [Changelog](CHANGELOG.md) · 1.7.0: [Detailed notes](docs/RELEASE_1.7.0.md)
 
 <p align="center">
   <img src="docs/ads.png" alt="Aether — Freedom, in one tap" width="100%">
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.7.0-8B5CF6?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-1.8.0-8B5CF6?style=flat-square">
   <img alt="engine core" src="https://img.shields.io/badge/engine%20core-2.4.0-22D3EE?style=flat-square">
   <img alt="min Android" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-F59E0B?style=flat-square">
@@ -29,6 +29,7 @@
 - [Overview](#overview)
 - [Features](#features)
 - [Connection modes](#connection-modes)
+- [What is new in 1.8.0](#what-is-new-in-180)
 - [What is new in 1.7.0](#what-is-new-in-170)
 - [What is new in 1.6.0](#what-is-new-in-160)
 - [Custom configs (V2Ray / Xray / NapsternetV)](#custom-configs-v2ray--xray--napsternetv)
@@ -96,6 +97,17 @@ NapsternetV configs run in a bundled Xray-core, alone or chained with the engine
 | **Aether → Tor** | phone → WARP → Tor | Tor is blocked on your network; Tor is reached through WARP |
 | **Tor → Psiphon** | phone → Tor → Psiphon | Psiphon exit with Tor in front |
 | **Tor → Aether** | phone → Tor → WARP | WARP exit reached through Tor |
+| **Lantern** *(1.8.0, experimental)* | phone → Lantern | No server to enter: Lantern's free network, reached through Lantern's own anti-censorship fetcher |
+| **Lantern → Psiphon** *(1.8.0, experimental)* | phone → Lantern → Psiphon | Psiphon exit where Psiphon cannot get out by itself |
+
+## What is new in 1.8.0
+
+- **Lantern, a new connection mode (experimental):** Lantern's open-source core (radiance, GPL-3.0) runs inside the app like Psiphon and Tor, with **no server to enter**: it registers an anonymous free user and finds its own servers (free and uncapped in Iran). **How to use:** Settings → Connection → Network backend → **Lantern** or **Lantern → Psiphon** (or pick the `Lantern` node in the connection chain builder), then Connect. The first connect can take 1–3 minutes. If the CI could not build Lantern, the APK ships without it and the app says so; nothing else changes. Details: [release notes](.github/release-notes.md).
+- **Psiphon Conduit on:** whenever Psiphon connects by itself (e.g. *Psiphon → Config*), it may now use Conduit volunteers (in-proxy), which still get through where Psiphon's own servers are blocked. Chains with a hop in front of Psiphon are unchanged.
+- **MASQUE server name (SNI) list (#151):** default `chatgpt.com`; Settings → Connection → MASQUE server name (SNI), one name per line, with *Add suggested names* and *Restore defaults*. Names are tested on the current network before connecting (blocked ones go last), a failed MASQUE / MASQUE×2 / Gool attempt moves to the next name, and the name that carried real traffic is remembered per network.
+- **Split tunneling (#117):** *Show system apps*, with the Captive Portal app always first.
+- **Kill switch (#131):** a clearer lockdown message. **VPN interface (#134):** retried, with the real error.
+- **Components:** lyrebird newest tag (fallback 0.6.1), Psiphon fork commit `2956a96` (fallback: previous pin; upstream 2.0.44 deliberately not used), Arti 0.46 unchanged.
 
 ## What is new in 1.7.0
 

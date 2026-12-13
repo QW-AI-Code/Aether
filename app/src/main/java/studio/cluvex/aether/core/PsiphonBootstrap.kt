@@ -100,16 +100,17 @@ object PsiphonBootstrap {
      * skipped when unchanged) to run on every connect, which also means a system CA
      * update is picked up on the next session.
      */
-    fun prepare(context: Context) {
+    fun prepare(context: Context, direct: Boolean = false) {
         val dir = dir(context.filesDir).apply { mkdirs() }
         runCatching { writeCaBundle(File(dir, CA_BUNDLE)) }
             .onFailure { DiagnosticsLog.w(TAG, "Could not export the system CA store for Psiphon: ${it.message}") }
         runCatching { copyServerList(context, File(dir, SERVER_LIST)) }
             .onFailure { DiagnosticsLog.w(TAG, "Could not stage Psiphon's embedded server list: ${it.message}") }
         val resolvers = resolvers(context)
-        runCatching { writeOverlay(dir, resolvers) }
+        runCatching { writeOverlay(dir, resolvers, direct) }
             .onFailure { DiagnosticsLog.w(TAG, "Could not write Psiphon's config overlay: ${it.message}") }
         DiagnosticsLog.i(TAG, "Psiphon resolvers for untunneled lookups: ${resolvers.joinToString(" ")}")
+        if (direct) DiagnosticsLog.i(TAG, "Psiphon reaches its network directly: Conduit (in-proxy volunteers) is ON.")
     }
 
     /**
@@ -222,8 +223,21 @@ object PsiphonBootstrap {
      * static linux build is always. Without it every untunneled lookup is refused
      * on the loopback address - see the class note.
      */
-    private fun writeOverlay(dir: File, resolvers: List<String>) {
+    private fun writeOverlay(dir: File, resolvers: List<String>, direct: Boolean) {
         val json = JSONObject()
+        // 1.8.0 (same version): Psiphon Conduit. The engine offers Psiphon no
+        // in-proxy protocol at all (probability 0, NON_INPROXY_PROTOCOLS). In-proxy
+        // rides WebRTC to a volunteer's device (Psiphon Conduit), which is exactly
+        // what still gets through where Psiphon's own server addresses are listed.
+        // It needs direct UDP, so it is switched on ONLY when Psiphon reaches its
+        // network by itself; behind a SOCKS upstream (Aether/Tor/Lantern/Config
+        // first) the engine's TCP-only protocol list stays untouched.
+        // An empty LimitTunnelProtocols means "no limit" to psiphon-tunnel-core.
+        if (direct) {
+            json.put("InproxyTunnelProtocolSelectionProbability", CONDUIT_SELECTION_PROBABILITY)
+            json.put("InproxyTunnelProtocolPreferProbability", 0.0)
+            json.put("LimitTunnelProtocols", JSONArray())
+        }
         val bundle = File(dir, CA_BUNDLE)
         if (bundle.isFile && bundle.length() > 0) {
             json.put("TrustedCACertificatesFilename", bundle.absolutePath)
@@ -238,6 +252,9 @@ object PsiphonBootstrap {
         }
         target.writeText(json.toString())
     }
+
+    /** Share of Psiphon's connection attempts that may use a Conduit volunteer. */
+    private const val CONDUIT_SELECTION_PROBABILITY = 0.5
 
     /** Public resolvers used when the network's own are unknown or unusable. */
     private val PUBLIC_RESOLVERS = listOf("1.1.1.1", "8.8.8.8", "9.9.9.9")

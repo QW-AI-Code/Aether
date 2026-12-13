@@ -858,6 +858,8 @@ private fun ConnectionPage(
             }
         }
     }
+    // 1.8.0 (#151): Settings -> Connection -> MASQUE server name (SNI) list.
+    if (showAether) masqueSniSection(profile, editable, onProfileChange)
     }
 }
 
@@ -1511,6 +1513,7 @@ private fun AppsPage(
     if (showBlockedPicker) {
         AppPickerDialog(
             selected = profile.blockedApps,
+            showCaptiveHint = false,
             onDismiss = { showBlockedPicker = false },
             onConfirm = {
                 onProfileChange(profile.copy(blockedApps = it))
@@ -1837,6 +1840,8 @@ private fun backendShortLabel(backend: TransportBackend): String = when (backend
     TransportBackend.AETHER_TOR -> "Aether \u2192 Tor"
     TransportBackend.TOR_PSIPHON -> "Tor \u2192 Psiphon"
     TransportBackend.TOR_AETHER -> "Tor \u2192 Aether"
+    TransportBackend.LANTERN -> "Lantern"
+    TransportBackend.LANTERN_PSIPHON -> "Lantern \u2192 Psiphon"
 }
 
 @Composable
@@ -1849,6 +1854,8 @@ private fun backendHelp(backend: TransportBackend): String = when (backend) {
     TransportBackend.AETHER_TOR -> stringResource(R.string.backend_help_aether_tor)
     TransportBackend.TOR_PSIPHON -> stringResource(R.string.backend_help_tor_psiphon)
     TransportBackend.TOR_AETHER -> stringResource(R.string.backend_help_tor_aether)
+    TransportBackend.LANTERN -> stringResource(R.string.backend_help_lantern)
+    TransportBackend.LANTERN_PSIPHON -> stringResource(R.string.backend_help_lantern_psiphon)
 }
 
 /** Bootstrap patience presets in seconds; 0 keeps the engine's own 75. */

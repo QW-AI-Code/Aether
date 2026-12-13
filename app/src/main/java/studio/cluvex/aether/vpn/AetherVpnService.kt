@@ -294,6 +294,8 @@ class AetherVpnService : VpnService() {
     /** The running Xray hop of a custom chain, and the watchdog that restarts it. */
     @Volatile
     private var xray: XrayProcess? = null
+    /** 1.8.0: Lantern's process in the two Lantern modes; null in every other session. */
+    private var lantern: studio.cluvex.aether.core.LanternProcess? = null
     private var xrayWatch: Job? = null
     private val xrayLock = Any()
     private var xrayGeneration = 0
@@ -561,6 +563,15 @@ class AetherVpnService : VpnService() {
                 (custom?.let { " + custom ${it.config.protocol.short} [${it.mode.label(it.config.chainLabel)}]" } ?: ""),
         )
         CustomSession.set(null)
+        // 1.8.0 (#151): test the MASQUE server names on THIS network before the
+        // first attempt; blocked names go last, the last verified one goes first.
+        // 1.8.0-r2: with a custom chain the engine runs the chain's base, not the
+        // backend the profile names; the preflight only runs where WARP is built.
+        val sniProfile = if (custom == null) profile
+            else custom!!.mode.base?.backend?.let { profile.copy(backend = it) }
+        if (sniProfile != null) {
+            studio.cluvex.aether.core.MasqueSniRotation.prepare(this@AetherVpnService, sniProfile)
+        }
         if (custom != null) {
             var selection = custom
             var failedAttempts = 0
@@ -646,6 +657,12 @@ class AetherVpnService : VpnService() {
      * (see [customExit]).
      */
     private suspend fun connectEngineFlow(profile: ConnectionProfile) {
+        // 1.8.0 (same version): Lantern and Lantern -> Psiphon. Lantern's own
+        // process is the first hop, so neither mode takes any engine path below.
+        if (profile.backend.usesLantern) {
+            connectLantern(profile)
+            return
+        }
         if (profile.backend.usesExternal) {
             connectExternal(profile)
             return
@@ -948,6 +965,10 @@ class AetherVpnService : VpnService() {
                 )
             }
 
+            if (!hevHealthyOrRestarted()) {
+                DiagnosticsLog.w(TAG, "Rebuilding the session: the device data path (hev) is down.")
+                break
+            }
             if (SystemClock.elapsedRealtime() >= nextPipelineProbe) {
                 // Sampled on EVERY probe decision so the delta always covers the
                 // interval since the last one, success or failure.
@@ -1594,8 +1615,11 @@ class AetherVpnService : VpnService() {
                     DiagnosticsLog.d(TAG, "Smart lane $laneNumber: no room left for ${tactic.id}.")
                     break
                 }
-                val profile = tactic.applyTo(userProfile, bindPort = port)
-                DiagnosticsLog.i(TAG, "Smart lane $laneNumber on :$port -> ${tactic.label}")
+                val profile = studio.cluvex.aether.core.MasqueSniRotation.applyTo(
+                    tactic.applyTo(userProfile, bindPort = port),
+                )
+                val laneSni = profile.masqueSni.takeIf { studio.cluvex.aether.core.MasqueSniRotation.relevant(profile) }
+                DiagnosticsLog.i(TAG, "Smart lane $laneNumber on :$port -> ${tactic.label}" + (laneSni?.let { " sni=$it" } ?: ""))
                 val engine = AetherProcess(applicationInfo.nativeLibraryDir, filesDir)
                 raceEngines.add(engine)
                 try {
@@ -1654,6 +1678,7 @@ class AetherVpnService : VpnService() {
                         // it as another UDP strike would let one verdict reinforce itself.
                         val knowledge = if (abandoned) brain.now else brain.learn(diagnosis)
                         DiagnosticsLog.w(TAG, "Smart lane $laneNumber: ${tactic.id} - $verdict.")
+                        studio.cluvex.aether.core.MasqueSniRotation.failed(laneSni)
                         DiagnosticsLog.i(TAG, "Smart brain: ${tactic.id} -> $diagnosis | ${knowledge.describe()}")
                         if (diagnosis == DpiBrain.Verdict.IDENTITY_DAMAGED && !healed) {
                             // Not the network's fault: heal the identity (after this
@@ -1671,6 +1696,7 @@ class AetherVpnService : VpnService() {
                     val after = SystemClock.elapsedRealtime() - startedAt
                     DiagnosticsLog.i(TAG, "Smart lane $laneNumber: ${tactic.id} carries traffic after ${after / 1000.0}s.")
                     provenHere = true
+                    studio.cluvex.aether.core.MasqueSniRotation.verified(this@AetherVpnService, laneSni)
                     searching.decrementAndGet()
                     onProven(ProvenRoute(tactic, port, laneNumber, after))
                     // Hold the engine for the measurement; the race cancels us.
@@ -1924,6 +1950,29 @@ class AetherVpnService : VpnService() {
         profile: ConnectionProfile,
         timeoutMs: Long,
         stageOnly: Boolean = false,
+    ) {
+        // 1.8.0 (#151): every MASQUE / MIM / Gool attempt carries the current name
+        // of the SNI list; a failed attempt moves to the next one, and a tunnel the
+        // smart gate saw carry real data stores its name for this network.
+        val rotation = studio.cluvex.aether.core.MasqueSniRotation
+        val withSni = rotation.applyTo(profile)
+        val sni = withSni.masqueSni.takeIf { rotation.relevant(withSni) }
+        if (sni != null) ChainTrace.stage("masque-sni", "sni=$sni")
+        try {
+            connectAttemptWithSni(withSni, timeoutMs, stageOnly)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            rotation.failed(sni)
+            throw e
+        }
+        if (!stageOnly) rotation.verified(this@AetherVpnService, sni)
+    }
+
+    private suspend fun connectAttemptWithSni(
+        profile: ConnectionProfile,
+        timeoutMs: Long,
+        stageOnly: Boolean,
     ) {
         AetherController.setState(ConnectionState.Launching)
         updateNotification(getString(R.string.state_launching))
@@ -2219,6 +2268,9 @@ class AetherVpnService : VpnService() {
                 // symptom. Probe end-to-end THROUGH the local SOCKS5 port and
                 // restart the engine only on SUSTAINED failure; see
                 // probeTunnelCycle() for why the bar is deliberately high.
+                if (!hevHealthyOrRestarted()) {
+                    throw IllegalStateException(getString(R.string.err_selftest))
+                }
                 if (engine?.isAlive() == true) {
                     val dataPathMoving = dataPathIsMoving()
                     if (probeTunnelCycle(sessionExitPort.takeIf { it > 0 } ?: SOCKS_PORT)) {
@@ -2262,7 +2314,10 @@ class AetherVpnService : VpnService() {
             updateNotification(getString(R.string.state_reconnecting))
             delay(backoff)
 
-            engine = AetherProcess(applicationInfo.nativeLibraryDir, filesDir).also { it.start(profile, studio.cluvex.aether.custom.CustomChainPolicy.runtimeEnvironment(profile, customSelection?.mode)) }
+            // 1.8.0 (#151): a restart takes the current name of the SNI list too.
+            val restartProfile = studio.cluvex.aether.core.MasqueSniRotation.applyTo(profile)
+            val restartSni = restartProfile.masqueSni.takeIf { studio.cluvex.aether.core.MasqueSniRotation.relevant(restartProfile) }
+            engine = AetherProcess(applicationInfo.nativeLibraryDir, filesDir).also { it.start(restartProfile, studio.cluvex.aether.custom.CustomChainPolicy.runtimeEnvironment(restartProfile, customSelection?.mode)) }
             // 1.7.0: the same readiness rule as the first connect - a bound port is
             // not a serving engine, so wait for it to serve before the self-test.
             val restarted = engine
@@ -2280,11 +2335,13 @@ class AetherVpnService : VpnService() {
                 // a silent engine restart until traffic really flows again.
                 if (probeOrFalse { smartGateFinal(profile, sessionExitPort.takeIf { it > 0 } ?: SOCKS_PORT) }) {
                     attempt = 0
+                    studio.cluvex.aether.core.MasqueSniRotation.verified(this@AetherVpnService, restartSni)
                     ChainTrace.end("ok", "reconnected exit=$SOCKS_HOST:${sessionExitPort.takeIf { it > 0 } ?: SOCKS_PORT}")
                     AetherController.setState(ConnectionState.Connected("$SOCKS_HOST:${sessionExitPort.takeIf { it > 0 } ?: SOCKS_PORT}"))
                     updateNotification(getString(R.string.state_connected))
                 } else {
                     DiagnosticsLog.w(TAG, "Self-test failed after engine restart — retrying.")
+                    studio.cluvex.aether.core.MasqueSniRotation.failed(restartSni)
                     engine?.stop()
                 }
             }
@@ -2505,7 +2562,9 @@ class AetherVpnService : VpnService() {
         updateNotification(getString(R.string.state_connecting))
         cleanupNativeOnly("psiphon-only-prestart")
         lockdownTunActive = false
-        withContext(Dispatchers.IO) { PsiphonBootstrap.prepare(this@AetherVpnService) }
+        // 1.8.0: with nothing in front of it Psiphon may use Conduit volunteers.
+        val direct = profile.upstreamProxy.isBlank()
+        withContext(Dispatchers.IO) { PsiphonBootstrap.prepare(this@AetherVpnService, direct) }
 
         val stage = profile.copy(
             backend = TransportBackend.AETHER,
@@ -2564,7 +2623,78 @@ class AetherVpnService : VpnService() {
         val port = customExit(front)
         val runner = xray
         finishCustom(profile, port, graceMs = Diagnostics.EXTERNAL_GRACE_MS) {
-            engine?.isAlive() == true && transport.isAlive() && (runner?.isAlive() ?: true)
+            engine?.isAlive() == true && transport.isAlive() && (runner?.isAlive() ?: true) &&
+                (lantern?.isAlive() ?: true)
+        }
+    }
+
+    /**
+     * 1.8.0 (same version): [TransportBackend.LANTERN] and
+     * [TransportBackend.LANTERN_PSIPHON].
+     *
+     * ```text
+     *   LANTERN          liblantern.so (its own servers)            -> tun2socks
+     *   LANTERN_PSIPHON  liblantern.so -> engine as plain Psiphon   -> Psiphon front
+     * ```
+     *
+     * Lantern is started first and must report READY: it registers an anonymous
+     * free user on its first start and fetches its own server list, which can
+     * take a while on a filtered network, hence [LanternProcess.START_TIMEOUT_MS].
+     * Then the session is finished by exactly the code the custom configs use:
+     * [finishCustom] for Lantern alone (TUN, smart gate, liveness), and
+     * [connectPsiphonOnly] with Lantern as the engine's upstream for the chain -
+     * the same arrangement as `Config -> Psiphon`.
+     */
+    private suspend fun connectLantern(profile: ConnectionProfile) {
+        val runner = studio.cluvex.aether.core.LanternProcess(applicationInfo.nativeLibraryDir, filesDir)
+        if (!runner.available()) {
+            DiagnosticsLog.e(TAG, studio.cluvex.aether.core.LanternProcess.MISSING)
+            throw IllegalStateException(getString(R.string.lantern_err_no_core))
+        }
+        AetherController.setState(ConnectionState.Connecting)
+        updateNotification(getString(R.string.state_connecting))
+        cleanupNativeOnly("lantern-prestart")
+        runCatching { lantern?.stop() }
+        lockdownTunActive = false
+        // The CA bundle and resolvers PsiphonBootstrap exports serve Lantern too:
+        // both are static linux Go binaries on a system without /etc/ssl and
+        // without /etc/resolv.conf.
+        withContext(Dispatchers.IO) { PsiphonBootstrap.prepare(this@AetherVpnService) }
+        val env = PsiphonBootstrap.env(filesDir).filterKeys { it.startsWith("SSL_CERT") }
+        val resolvers = PsiphonBootstrap.resolvers(this)
+        val avoid = setOf(
+            PortLease.socks, PortLease.torSocks, PortLease.torFront, PortLease.chain,
+            PortLease.psiphon, ShareBridge.SOCKS_SHARE_PORT, ShareBridge.HTTP_SHARE_PORT,
+        )
+        val port = withContext(Dispatchers.IO) { studio.cluvex.aether.core.LanternProcess.pickPort(avoid) }
+        lantern = runner
+        ChainTrace.stage("lantern-launch", "socks5=$SOCKS_HOST:$port backend=${profile.backend.name}")
+        DiagnosticsLog.i(TAG, "Starting Lantern on $SOCKS_HOST:$port (${profile.backend.pipelineLabel})")
+        withContext(Dispatchers.IO) { runner.start(port, env, resolvers) }
+        val ready = withContext(Dispatchers.IO) {
+            runner.awaitReady(studio.cluvex.aether.core.LanternProcess.START_TIMEOUT_MS) { !currentScopeActive() }
+        }
+        if (!ready) {
+            DiagnosticsLog.e(TAG, "Lantern did not become ready on $SOCKS_HOST:$port (see the lantern lines above).")
+            runCatching { runner.stop() }
+            lantern = null
+            throw IllegalStateException(getString(R.string.lantern_err_not_ready))
+        }
+        val speaksSocks = withContext(Dispatchers.IO) {
+            studio.cluvex.aether.core.NetProbe.checkSocksHandshake(SOCKS_HOST, port, 2_000)
+        }
+        if (!speaksSocks) {
+            DiagnosticsLog.e(TAG, "Lantern reported ready but $SOCKS_HOST:$port does not speak SOCKS5.")
+            runCatching { runner.stop() }
+            lantern = null
+            throw IllegalStateException(getString(R.string.lantern_err_not_ready))
+        }
+        ChainTrace.stage("lantern-ready", "socks5=$SOCKS_HOST:$port")
+        if (profile.backend == TransportBackend.LANTERN_PSIPHON) {
+            DiagnosticsLog.i(TAG, "Lantern is up - starting Psiphon through it.")
+            connectPsiphonOnly(profile.copy(upstreamProxy = "socks5://$SOCKS_HOST:$port"))
+        } else {
+            finishCustom(profile, port, graceMs = Diagnostics.EXTERNAL_GRACE_MS) { runner.isAlive() }
         }
     }
 
@@ -2722,6 +2852,10 @@ class AetherVpnService : VpnService() {
             } else if (++dead >= CUSTOM_DEAD_CONFIRMATIONS) {
                 break
             }
+            if (!hevHealthyOrRestarted()) {
+                DiagnosticsLog.w(TAG, "Rebuilding the session: the device data path (hev) is down.")
+                break
+            }
             if (SystemClock.elapsedRealtime() >= nextProbe) {
                 val moving = dataPathIsMoving()
                 if (probeTunnelCycle(port) || moving) {
@@ -2756,6 +2890,9 @@ class AetherVpnService : VpnService() {
     private fun stopCustom() {
         stopXrayOnly()
         xray = null
+        // 1.8.0: Lantern is stopped wherever the custom-config hop is.
+        runCatching { lantern?.stop() }
+        lantern = null
         CustomSession.set(null)
     }
 
@@ -2870,13 +3007,31 @@ class AetherVpnService : VpnService() {
         }
     }
 
-    private fun establishTun(profile: ConnectionProfile) {
+    private suspend fun establishTun(profile: ConnectionProfile) {
         // 1.2.7-r3: a chained session's exit is a Psiphon server, and those are
         // IPv4-only in practice. See [buildTun] for why the TUN then carries no
         // IPv6 ADDRESS while still routing ::/0.
         var withoutIpv6Address = profile.backend.isChained
-        var descriptor = runCatching { buildTun(profile, withoutIpv6Address).establish() }
-            .getOrNull()
+        // 1.8.0 (#134): establish() fails transiently on some ROMs right after the
+        // previous interface was closed (or while another VPN is being torn
+        // down). Retry a few times with a short pause, and keep the REAL reason
+        // instead of the generic "Failed to establish the VPN interface".
+        var lastError: Throwable? = null
+        var returnedNull = false
+        var descriptor: android.os.ParcelFileDescriptor? = null
+        for (attemptNo in 1..TUN_ESTABLISH_TRIES) {
+            val result = runCatching { buildTun(profile, withoutIpv6Address).establish() }
+            descriptor = result.getOrNull()
+            if (descriptor != null) break
+            result.exceptionOrNull()?.let { lastError = it } ?: run { returnedNull = true }
+            DiagnosticsLog.w(
+                TAG,
+                "VPN interface not created (try $attemptNo/$TUN_ESTABLISH_TRIES): " +
+                    (result.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                        ?: "establish() returned null - VPN permission revoked or another VPN is active"),
+            )
+            if (attemptNo < TUN_ESTABLISH_TRIES) delay(TUN_ESTABLISH_RETRY_MS * attemptNo)
+        }
         if (descriptor == null && withoutIpv6Address) {
             // Some ROMs refuse an interface that routes a family it has no
             // address for. Falling back keeps the mode working exactly as it did
@@ -2889,7 +3044,18 @@ class AetherVpnService : VpnService() {
             withoutIpv6Address = false
             descriptor = runCatching { buildTun(profile, false).establish() }.getOrNull()
         }
-        tun = descriptor ?: throw IllegalStateException("Failed to establish the VPN interface")
+        tun = descriptor ?: throw IllegalStateException(
+            if (returnedNull && lastError == null) {
+                getString(R.string.err_tun_revoked)
+            } else {
+                getString(
+                    R.string.err_tun_establish,
+                    TUN_ESTABLISH_TRIES,
+                    lastError?.let { it.message ?: it.javaClass.simpleName } ?: getString(R.string.err_tun_revoked),
+                )
+            },
+            lastError,
+        )
 
         val mtu = profile.mtu.coerceIn(ConnectionProfile.MTU_MIN, ConnectionProfile.MTU_MAX)
         DiagnosticsLog.i(
@@ -3015,7 +3181,11 @@ class AetherVpnService : VpnService() {
                     safeDisallow(builder, packageName)
                     return
                 }
-                apps.forEach { safeAllow(builder, it) }
+                // 1.8.0: if NONE of the chosen apps could be added (all uninstalled or not
+                // visible), Android would route every app - this one's engine included -
+                // into the TUN. Fall back to OFF exactly as for an empty selection.
+                val allowed = apps.count { safeAllow(builder, it) }
+                if (allowed == 0) safeDisallow(builder, packageName)
             }
             SplitMode.EXCLUDE -> {
                 safeDisallow(builder, packageName)
@@ -3028,13 +3198,14 @@ class AetherVpnService : VpnService() {
         }
     }
 
-    private fun safeAllow(builder: Builder, pkg: String) {
+    private fun safeAllow(builder: Builder, pkg: String): Boolean =
         try {
             builder.addAllowedApplication(pkg)
+            true
         } catch (_: Exception) {
             DiagnosticsLog.w(TAG, "addAllowedApplication failed for $pkg (not installed?)")
+            false
         }
-    }
 
     private fun safeDisallow(builder: Builder, pkg: String) {
         try {
@@ -3315,10 +3486,37 @@ class AetherVpnService : VpnService() {
      * counters return false, so a platform without them behaves exactly as
      * before instead of becoming un-restartable.
      */
+    /**
+     * 1.8.0: the device data path is hev. Every SOCKS-side probe bypasses it, so a
+     * hev loop that ended on its own left a session that looked healthy while no
+     * app could reach anything. Restart hev once in place on the same TUN and the
+     * same SOCKS port; false when that does not bring it back.
+     */
+    private fun hevHealthyOrRestarted(): Boolean {
+        if (!tunnelStarted || !HevTunnel.exitedUnexpectedly()) return true
+        val port = activeForwardPort
+        val pfd = tun
+        if (port <= 0 || pfd == null) return false
+        return runCatching {
+            val config = File(filesDir, "hev.yaml")
+            DiagnosticsLog.w(TAG, "Restarting hev-socks5-tunnel on fd=${pfd.fd} -> $SOCKS_HOST:$port")
+            HevTunnel.start(config.absolutePath, pfd.fd)
+            true
+        }.getOrElse {
+            DiagnosticsLog.e(TAG, "hev-socks5-tunnel could not be restarted: ${it.message}")
+            false
+        }
+    }
+
     private fun dataPathIsMoving(): Boolean {
         val now = dataPathBytes()
         val previous = lastDataPathBytes
         lastDataPathBytes = now
+        // 1.8.0: the device-side meter in every log, so "connected but nothing
+        // loads" can be told apart from a quiet phone at a glance.
+        if (now >= 0) {
+            DiagnosticsLog.d(TAG, "Device data path (hev): ${if (previous >= 0) now - previous else now} bytes since the last check, $now in total.")
+        }
         if (now < 0 || previous < 0) return false
         return now - previous >= DATA_PATH_ALIVE_BYTES
     }
@@ -3340,8 +3538,13 @@ class AetherVpnService : VpnService() {
             lockdownTunActive = true
             Diagnostics.resetChecks()
             EngineMeta.reset()
-            AetherController.setState(ConnectionState.Error(getString(R.string.state_killswitch)))
-            updateNotification(getString(R.string.state_killswitch))
+            // 1.8.0 (#131): say WHY nothing works and what each button does now.
+            val lockdownMessage = getString(
+                if (profile.strictKillSwitch) R.string.state_killswitch_strict else R.string.state_killswitch,
+            )
+            DiagnosticsLog.w(TAG, "Kill switch lockdown engaged (strict=${profile.strictKillSwitch}): all traffic is blocked until the tunnel is back.")
+            AetherController.setState(ConnectionState.Error(lockdownMessage))
+            updateNotification(lockdownMessage)
             AetherTileService.requestUpdate(this@AetherVpnService)
             job?.join()
         }
@@ -3808,6 +4011,9 @@ class AetherVpnService : VpnService() {
          * 1.7.0: the least time an attempt waits for its engine to SERVE after the
          * port is bound, even when the port itself took most of the budget.
          */
+        /** 1.8.0 (#134): tries and base pause for creating the VPN interface. */
+        private const val TUN_ESTABLISH_TRIES = 3
+        private const val TUN_ESTABLISH_RETRY_MS = 400L
         private const val MIN_SERVE_WAIT_MS = 8_000L
 
         /** 1.7.0: budget of one fast single-hop pass of a hand-picked protocol. */

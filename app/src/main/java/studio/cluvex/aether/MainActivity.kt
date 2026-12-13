@@ -405,7 +405,7 @@ class MainActivity : ComponentActivity() {
                             onSelectPreset = ::applyPreset, onSavePresetAs = ::savePresetAs,
                             onDeletePreset = ::deletePreset, onRenamePreset = ::renamePreset,
                             onImportPresets = { presetImportLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
-                            onExportPresets = { presetExportLauncher.launch("Aether-1.7.0-presets.json") },
+                            onExportPresets = { presetExportLauncher.launch("Aether-1.8.0-presets.json") },
                             presetBusy = presetsBusy || toggleInFlight.get(),
                         )
                         // Current-version notice; no introductory pager gate.

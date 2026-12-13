@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tomllib
 
@@ -38,6 +39,79 @@ ACCEPTED_RISK = {
                   "fix needs rusqlite 0.41, which tor-dirmgr 0.46 does not accept",
     },
 }
+
+
+# Toolchain-scoped exception (1.8.0, CI run of 2026-12-10). RUSTSEC-2026-0620: the AVX-512
+# backend of curve25519-dalek can compute a wrong scalar multiplication on an attacker-chosen
+# point. Only that backend is affected; serial, fiat and simd (AVX2) are not. In 4.0.0-4.1.3 the
+# AVX-512 backend is compiled ONLY by a nightly compiler (the advisory's own workaround for this
+# range: "compile on stable"). The fix is 5.1.0, a semver-major step that x25519-dalek 2 /
+# ed25519-dalek 2 (used by arti's tor-llcrypto) do not accept, so no lockfile update can reach it.
+# The exception is applied ONLY while every locked curve25519-dalek is inside 4.0.0-4.1.3, the
+# compiler is a stable release, RUSTC_BOOTSTRAP is unset and no rustflags select a dalek backend,
+# AVX-512 target features or target-cpu=native. Anything else blocks the release again.
+TOOLCHAIN_SCOPED = {
+    "RUSTSEC-2026-0620": {
+        "package": "curve25519-dalek",
+        "affected": ((4, 0, 0), (4, 1, 3)),
+        "reason": "the AVX-512 backend is nightly-only in curve25519-dalek 4.0.0-4.1.3 and the engine "
+                  "is built with a stable compiler; the fix (5.1.0) is semver-major and not accepted by "
+                  "x25519-dalek 2 / ed25519-dalek 2",
+    },
+}
+RUSTFLAG_VARIABLES = ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS")
+RISKY_RUSTFLAGS = ("curve25519_dalek_backend", "avx512", "target-cpu=native")
+# The engine sources in this repository: a rust-toolchain file there would change the compiler
+# of the real build even though the early gate audits a copied lockfile in a temporary folder.
+ENGINE_DIR = pathlib.Path(__file__).resolve().parent.parent / "native" / "aether" / "aether"
+
+
+def stable_rustc(directory):
+    """`rustc -vV` release of the toolchain used in `directory`, only if it is a stable release."""
+    try:
+        result = subprocess.run(["rustc", "-vV"], cwd=directory, capture_output=True, text=True)
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        if line.startswith("release:"):
+            release = line.split(":", 1)[1].strip()
+            return release if re.fullmatch(r"\d+\.\d+\.\d+", release) else None
+    return None
+
+
+def risky_build_flags():
+    """Name of an environment variable that could enable the affected backend, else None."""
+    if os.environ.get("RUSTC_BOOTSTRAP"):
+        return "RUSTC_BOOTSTRAP"
+    for key, value in os.environ.items():
+        if key in RUSTFLAG_VARIABLES or (key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS")):
+            lowered = value.lower()
+            if any(flag in lowered for flag in RISKY_RUSTFLAGS):
+                return key
+    return None
+
+
+def toolchain_scoped_holds(packages, crate, spec):
+    """(holds, detail) for a TOOLCHAIN_SCOPED entry."""
+    versions = [p.get("version", "") for p in packages if p.get("name") == spec["package"]]
+    if not versions:
+        return False, "not in the lockfile"
+    low, high = spec["affected"]
+    for version in versions:
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            return False, f"unreviewed version {version}"
+        if not low <= tuple(map(int, version.split("."))) <= high:
+            return False, f"version {version} is outside the reviewed range"
+    directories = [crate] + ([ENGINE_DIR] if ENGINE_DIR.is_dir() and ENGINE_DIR != crate else [])
+    releases = [stable_rustc(directory) for directory in directories]
+    if not all(releases):
+        return False, "the Rust compiler is not a stable release (or rustc is unavailable)"
+    flag = risky_build_flags()
+    if flag:
+        return False, f"{flag} could enable the affected backend"
+    return True, f"rustc {releases[0]} (stable)"
 
 
 def lock_packages(crate):
@@ -100,6 +174,16 @@ def audit(crate, report, strict):
             emit(f"Scoped accepted risk verified: {name} {version} ({advisory_id}) - {spec['reason']}.")
         elif any(p.get("name") == name for p in packages):
             emit(f"::warning::{name} is present but not in the reviewed shape; {advisory_id} is NOT excepted.")
+    for advisory_id, spec in TOOLCHAIN_SCOPED.items():
+        holds, detail = toolchain_scoped_holds(packages, crate, spec)
+        versions = ", ".join(p.get("version", "?") for p in packages if p.get("name") == spec["package"])
+        if holds:
+            ignores.append(advisory_id)
+            emit(f"Toolchain-scoped exception verified: {spec['package']} {versions} ({advisory_id}) - "
+                 f"{spec['reason']}; {detail}.")
+        elif versions:
+            emit(f"::warning::{spec['package']} {versions} is not in the reviewed shape ({detail}); "
+                 f"{advisory_id} is NOT excepted.")
     ignore_args = [arg for advisory_id in ignores for arg in ("--ignore", advisory_id)]
     result = subprocess.run(["cargo", "audit", "--json", *ignore_args],
                             cwd=crate, capture_output=True, text=True)

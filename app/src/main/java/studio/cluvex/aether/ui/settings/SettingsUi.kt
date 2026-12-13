@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -182,7 +184,16 @@ fun SettingsScaffold(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(insets),
+                .padding(insets)
+                // Keyboard fix: the activity is edge-to-edge, and on Android 15+
+                // (targetSdk 35) `adjustResize` no longer shrinks the window, so
+                // the soft keyboard used to sit ON TOP of the focused field and
+                // the user could not see what they typed (MASQUE SNI list, every
+                // other text input). The insets the Scaffold already applied are
+                // marked consumed first, so only the keyboard's extra height is
+                // added and the list ends exactly above the keyboard.
+                .consumeWindowInsets(insets)
+                .imePadding(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 start = PagePadding,
                 end = PagePadding,
