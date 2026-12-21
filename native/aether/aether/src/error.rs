@@ -35,6 +35,72 @@ pub enum AetherError {
     #[error("cancelled")]
     Cancelled,
 
+    #[error(transparent)]
+    Psiphon(#[from] crate::psiphon::PsiphonError),
+
+    #[error(transparent)]
+    Tor(#[from] crate::tor::TorError),
+
+    #[error(transparent)]
+    Netstack(#[from] crate::netstack::NetstackError),
+
+    #[error(transparent)]
+    Socks(#[from] crate::socks::SocksError),
+
+    #[error(transparent)]
+    WireGuard(#[from] crate::wireguard::WireGuardError),
+
+    #[error(transparent)]
+    TunnelPing(#[from] crate::tunnelping::TunnelPingError),
+
+    #[error(transparent)]
+    ExitLocation(#[from] crate::exitloc::ExitLocationError),
+
+    #[error(transparent)]
+    Handoff(#[from] crate::handoff::HandoffError),
+
+    #[error(transparent)]
+    Config(#[from] crate::config::ConfigError),
+
+    #[error(transparent)]
+    QuicSession(#[from] crate::quic::QuicError),
+
+    #[error(transparent)]
+    Upstream(#[from] crate::upstream::UpstreamError),
+
+    #[error(transparent)]
+    Identity(#[from] crate::account::IdentityError),
+
+    #[error(transparent)]
+    Cli(#[from] crate::cli::CliError),
+
+    #[error(transparent)]
+    Egress(#[from] crate::egress::EgressError),
+
+    #[error(transparent)]
+    Nat64(#[from] crate::nat64::Nat64Error),
+
+    #[error(transparent)]
+    Opener(#[from] crate::opener::OpenerError),
+
+    #[error(transparent)]
+    Bridge(#[from] crate::bridges::BridgeError),
+
+    #[error(transparent)]
+    MasqueH2(#[from] crate::masque_h2::H2Error),
+
+    #[error(transparent)]
+    Tunnel(#[from] crate::modes::TunnelError),
+
+    #[error(transparent)]
+    Endpoint(#[from] crate::modes::endpoints::EndpointError),
+
+    #[error(transparent)]
+    Carrier(#[from] crate::carrier::CarrierError),
+
+    #[error(transparent)]
+    Task(#[from] crate::relay::TaskError),
+
     #[error("other: {0}")]
     Other(String),
 }

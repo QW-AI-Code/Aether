@@ -548,6 +548,14 @@ enum class AiTopic(
         "WARP API server name (SNI)",
         "The server name sent in the ClientHello of the calls to the WARP API (engine --api-sni, core 2.4.0), e.g. to front the calls behind another name. Empty uses the default. Used together with the API address and API host.",
     ),
+    NAT64(
+        "nat64",
+        "NAT64 prefix (engine core 2.5.0)",
+        "Lets the engine reach IPv4-only services from an IPv6-only network through a NAT64 prefix (engine AETHER_NAT64, core 2.5.0). " +
+        "Accepts 'auto' (detect one), 'off', a two-letter country code the engine knows a public prefix for, or an explicit IPv6 /96 prefix such as 2a00:1098:2b::1:0:0/96. " +
+        "Empty leaves it off. Only matters on networks that have no IPv4 connectivity at all.",
+    ),
+
     API_HOST(
         "apiHost",
         "WARP API host",

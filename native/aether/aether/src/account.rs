@@ -12,6 +12,12 @@ use serde::{Deserialize, Serialize};
 use crate::consts;
 use crate::error::{AetherError, Result};
 
+#[derive(Debug, thiserror::Error)]
+pub enum IdentityError {
+    #[error("identity has an unusable ipv4 {0}")]
+    UnusableIpv4(String),
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct Registration {
     key: String,
@@ -133,7 +139,7 @@ pub struct Addresses {
     pub v6: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Identity {
     pub device_id: String,
     pub access_token: String,
@@ -149,6 +155,26 @@ pub struct Identity {
     pub gateway_proxy: String,
     pub assigned_endpoint: String,
     pub refused: bool,
+}
+
+impl std::fmt::Debug for Identity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Identity")
+            .field("device_id", &self.device_id)
+            .field("access_token", &"<redacted>")
+            .field("cert_pem_len", &self.cert_pem.len())
+            .field("key_pem", &"<redacted>")
+            .field("cert_issued_at", &self.cert_issued_at)
+            .field("ipv4", &self.ipv4)
+            .field("ipv6", &self.ipv6)
+            .field("wg_private_key", &"<redacted>")
+            .field("client_id", &self.client_id)
+            .field("organization", &self.organization)
+            .field("gateway_proxy", &self.gateway_proxy)
+            .field("assigned_endpoint", &self.assigned_endpoint)
+            .field("refused", &self.refused)
+            .finish()
+    }
 }
 
 pub struct MasqueKeyPair {
@@ -357,7 +383,7 @@ pub fn api_ech_in_use() -> Option<Vec<u8>> {
 /// can offer, an error that says so: the API is not asked with its name in the clear.
 async fn api_ech() -> Result<Option<Vec<u8>>> {
     let option = &crate::tls::API_ECH_OPTION;
-    let setting = std::env::var(option.variable).ok();
+    let setting = crate::settings::var(option.variable).ok();
     if setting.as_deref().is_none_or(str::is_empty) {
         return Ok(None);
     }
@@ -438,7 +464,7 @@ fn extract_api_error(body: &str) -> Option<String> {
 /// or a domain name and its port: 443 unless `:port` follows the address, an IPv6 one then in
 /// brackets; none when it is not given, see `api_routes_of`. Only the connection goes there.
 fn api_address() -> Result<Option<(String, u16)>> {
-    let value = std::env::var("AETHER_API_ADDRESS").unwrap_or_default();
+    let value = crate::settings::var("AETHER_API_ADDRESS").unwrap_or_default();
     let value = value.trim();
     if value.is_empty() {
         return Ok(None);
@@ -478,7 +504,7 @@ fn api_name_of(flag: &str, value: &str) -> Result<Option<String>> {
 fn api_host() -> Result<Option<String>> {
     api_name_of(
         "--api-host",
-        &std::env::var("AETHER_API_HOST").unwrap_or_default(),
+        &crate::settings::var("AETHER_API_HOST").unwrap_or_default(),
     )
 }
 
@@ -487,7 +513,7 @@ fn api_host() -> Result<Option<String>> {
 fn api_sni() -> Result<Option<String>> {
     api_name_of(
         "--api-sni",
-        &std::env::var("AETHER_API_SNI").unwrap_or_default(),
+        &crate::settings::var("AETHER_API_SNI").unwrap_or_default(),
     )
 }
 
@@ -559,6 +585,14 @@ fn api_routes_of(
         }));
     }
     routes
+}
+
+fn routes_by_address(routes: &[ApiRoute]) -> Vec<ApiRoute> {
+    routes
+        .iter()
+        .filter(|route| route.address.parse::<std::net::IpAddr>().is_ok())
+        .cloned()
+        .collect()
 }
 
 /// The ways of the calls to the WARP API, as the options and this run have them, see
@@ -654,19 +688,21 @@ async fn api_call_by(
     bearer: Option<&str>,
     jwt: Option<&str>,
 ) -> Result<AccountData> {
-    // The system resolver looks a name up outside the socket mark; through the upstream proxy,
-    // the proxy looks it up and only the marked connection to the proxy leaves.
-    if crate::egress::mark() != 0 && crate::upstream::configured().is_none() {
-        if let Some(route) = routes
-            .iter()
-            .find(|route| route.address.parse::<std::net::IpAddr>().is_err())
-        {
+    let marked;
+    let routes = if crate::egress::mark() != 0 && crate::upstream::configured().is_none() {
+        marked = routes_by_address(routes);
+        if marked.is_empty() {
+            let named = routes
+                .first()
+                .map_or(consts::API_HOST, |route| route.address.as_str());
             return Err(AetherError::Api(format!(
-                "{label}: {} would be looked up outside the socket mark, so the call would loop back into the tunnel; give --api-address an IP address",
-                route.address
+                "{label}: {named} would be looked up outside the socket mark, so the call would loop back into the tunnel; give --api-address an IP address"
             )));
         }
-    }
+        marked.as_slice()
+    } else {
+        routes
+    };
     let Some(first) = routes.first() else {
         return Err(AetherError::Api(format!("{label}: no way to the API")));
     };
@@ -1221,7 +1257,7 @@ pub async fn ensure_masque_enrolled(identity: &Identity) -> Result<MasqueEnrollm
                 renewed: true,
             })
         }
-        Err(error) if cert_still_usable(identity) => {
+        Err(error) if keeps_the_old_cert(&error, identity) => {
             log::warn!(
                 "[!] key enrollment failed ({error}); keeping the certificate already on disk"
             );
@@ -1234,6 +1270,10 @@ pub async fn ensure_masque_enrolled(identity: &Identity) -> Result<MasqueEnrollm
         }
         Err(error) => Err(error),
     }
+}
+
+fn keeps_the_old_cert(error: &AetherError, identity: &Identity) -> bool {
+    !matches!(error, AetherError::IdentityRefused(_)) && cert_still_usable(identity)
 }
 
 pub fn cert_still_usable(identity: &Identity) -> bool {
@@ -1259,6 +1299,12 @@ impl Identity {
         Ok(self.wg_peer_public_key)
     }
 
+    pub fn local_ipv4(&self) -> Result<std::net::Ipv4Addr> {
+        self.ipv4
+            .parse()
+            .map_err(|_| IdentityError::UnusableIpv4(self.ipv4.clone()).into())
+    }
+
     pub fn has_masque_credentials(&self) -> bool {
         !self.cert_pem.is_empty()
             && !self.key_pem.is_empty()
@@ -1271,6 +1317,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refused_identity_is_not_kept_alive_on_its_old_certificate() {
+        let identity = handshake_identity();
+        assert!(keeps_the_old_cert(
+            &AetherError::Api("timed out".into()),
+            &identity
+        ));
+        assert!(!keeps_the_old_cert(
+            &AetherError::IdentityRefused("401".into()),
+            &identity
+        ));
+    }
+
+    #[test]
+    fn an_identity_gives_its_tunnel_address_or_says_why_it_cannot() {
+        let mut identity = handshake_identity();
+        assert_eq!(
+            identity.local_ipv4().expect("an address"),
+            std::net::Ipv4Addr::new(172, 16, 0, 2)
+        );
+        identity.ipv4 = "172.16.0".to_string();
+        assert_eq!(
+            identity.local_ipv4().expect_err("a short address").detail(),
+            "identity has an unusable ipv4 172.16.0"
+        );
+    }
+
+    #[test]
     fn a_long_rejection_in_any_script_is_cut_without_panicking() {
         let body = format!("{}{}", "x".repeat(219), "é".repeat(200));
         let described = describe_rejection(reqwest::StatusCode::BAD_REQUEST, &body, false);
@@ -1279,8 +1352,10 @@ mod tests {
 
     #[test]
     fn the_certificate_lives_far_longer_than_a_day() {
-        assert!(MASQUE_CERT_LIFETIME_DAYS >= 365);
-        assert!(MASQUE_CERT_LIFETIME_SECS > 86_400 * 300);
+        const {
+            assert!(MASQUE_CERT_LIFETIME_DAYS >= 365);
+            assert!(MASQUE_CERT_LIFETIME_SECS > 86_400 * 300);
+        }
     }
 
     #[test]
@@ -1415,21 +1490,23 @@ mod tests {
             "AETHER_MASQUE_H2_FRAGMENT_SIZE",
             "AETHER_MASQUE_H2_FRAGMENT_DELAY",
         ];
-        let before: Vec<Option<String>> =
-            SETTINGS.iter().map(|key| std::env::var(key).ok()).collect();
-        std::env::set_var(SETTINGS[0], "1");
-        std::env::set_var(SETTINGS[1], "4-6");
-        std::env::set_var(SETTINGS[2], "1-3");
+        let before: Vec<Option<String>> = SETTINGS
+            .iter()
+            .map(|key| crate::settings::var(key).ok())
+            .collect();
+        crate::settings::set(SETTINGS[0], "1");
+        crate::settings::set(SETTINGS[1], "4-6");
+        crate::settings::set(SETTINGS[2], "1-3");
         let on = api_fragment();
         // Off when the setting says so, and without --fragment.
-        std::env::set_var(SETTINGS[0], "0");
+        crate::settings::set(SETTINGS[0], "0");
         let off = api_fragment();
-        std::env::remove_var(SETTINGS[0]);
+        crate::settings::remove(SETTINGS[0]);
         let unset = api_fragment();
         for (key, value) in SETTINGS.iter().zip(before) {
             match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
+                Some(value) => crate::settings::set(key, value),
+                None => crate::settings::remove(key),
             }
         }
 
@@ -1480,7 +1557,7 @@ mod tests {
     impl Drop for ApiSettingsHeld {
         fn drop(&mut self) {
             for variable in API_SETTINGS {
-                std::env::remove_var(variable);
+                crate::settings::remove(variable);
             }
         }
     }
@@ -1491,7 +1568,7 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for variable in API_SETTINGS {
-            std::env::remove_var(variable);
+            crate::settings::remove(variable);
         }
         ApiSettingsHeld(held)
     }
@@ -1522,8 +1599,8 @@ mod tests {
         let _held = hold_api_settings();
         let address = |value: Option<&str>| {
             match value {
-                Some(value) => std::env::set_var("AETHER_API_ADDRESS", value),
-                None => std::env::remove_var("AETHER_API_ADDRESS"),
+                Some(value) => crate::settings::set("AETHER_API_ADDRESS", value),
+                None => crate::settings::remove("AETHER_API_ADDRESS"),
             }
             api_address().map_err(|e| e.to_string())
         };
@@ -1572,7 +1649,7 @@ mod tests {
             );
             assert!(check_api_settings().is_err());
         }
-        std::env::remove_var("AETHER_API_ADDRESS");
+        crate::settings::remove("AETHER_API_ADDRESS");
         assert!(check_api_settings().is_ok());
     }
 
@@ -1613,19 +1690,19 @@ mod tests {
         // As the core starts, the option that is wrong is named.
         let _held = hold_api_settings();
         assert!(check_api_settings().is_ok());
-        std::env::set_var("AETHER_API_SNI", "162.159.137.105");
+        crate::settings::set("AETHER_API_SNI", "162.159.137.105");
         assert_eq!(
             check_api_settings().map_err(|e| e.to_string()),
             Err("api: --api-sni: 162.159.137.105 is no domain name".to_string())
         );
-        std::env::remove_var("AETHER_API_SNI");
-        std::env::set_var("AETHER_API_HOST", "https://api.example.com");
+        crate::settings::remove("AETHER_API_SNI");
+        crate::settings::set("AETHER_API_HOST", "https://api.example.com");
         assert_eq!(
             check_api_settings().map_err(|e| e.to_string()),
             Err("api: --api-host: https://api.example.com is no domain name".to_string())
         );
-        std::env::set_var("AETHER_API_HOST", "api.example.com");
-        std::env::set_var("AETHER_API_SNI", "front.example.com");
+        crate::settings::set("AETHER_API_HOST", "api.example.com");
+        crate::settings::set("AETHER_API_SNI", "front.example.com");
         assert!(check_api_settings().is_ok());
         assert_eq!(
             api_routes().map_err(|e| e.to_string()),
@@ -1637,6 +1714,31 @@ mod tests {
                 front: false,
             }])
         );
+    }
+
+    #[test]
+    fn a_marked_call_keeps_the_edges_and_leaves_the_names_out() {
+        let kept = routes_by_address(&api_routes_of(None, None, None, None));
+        assert_eq!(
+            kept.iter()
+                .map(|route| route.address.as_str())
+                .collect::<Vec<_>>(),
+            consts::API_FRONT_ADDRESSES.to_vec()
+        );
+        assert!(kept.iter().all(|route| route.front));
+
+        let given = Some(("162.159.137.105".to_string(), 443));
+        assert_eq!(
+            routes_by_address(&api_routes_of(None, None, given.clone(), None)),
+            api_routes_of(None, None, given, None)
+        );
+        assert!(routes_by_address(&api_routes_of(
+            Some("api.example.com".to_string()),
+            None,
+            None,
+            None
+        ))
+        .is_empty());
     }
 
     #[test]
@@ -1757,9 +1859,9 @@ mod tests {
         assert_eq!(routes[0].address, edge);
         assert_eq!(routes[0].host, consts::API_HOST);
 
-        std::env::set_var("AETHER_API_ADDRESS", "162.159.137.105");
+        crate::settings::set("AETHER_API_ADDRESS", "162.159.137.105");
         assert!(ways().iter().all(|route| !route.front));
-        std::env::remove_var("AETHER_API_ADDRESS");
+        crate::settings::remove("AETHER_API_ADDRESS");
 
         forget_answered_api_host();
         assert_eq!(answered_api_edge(), None);
@@ -1908,7 +2010,7 @@ mod tests {
             ],
         )])
         .await;
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
 
         // A key as the core gets one: the device registered, WARP enabled on it, and a MASQUE key
         // enrolled for it.
@@ -1948,7 +2050,7 @@ mod tests {
         ])
         .await;
         // Both names to the API on this machine, which tells them apart by the server name.
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
 
         let said = refresh().await.expect_err("the device is gone");
         // The API's answer, not the way that gave none.
@@ -1986,8 +2088,8 @@ mod tests {
         let _settings = hold_api_settings();
         let (port, seen) =
             api_server(vec![("api.example.com", vec![Answer::Reply(404, PAGE)])]).await;
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
-        std::env::set_var("AETHER_API_HOST", "api.example.com");
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_HOST", "api.example.com");
 
         // A name given: one way, which a 404 of any server ends, as before there were two names.
         let said = refresh().await.expect_err("refused");
@@ -2011,7 +2113,7 @@ mod tests {
             (old, vec![Answer::Reply(200, "not an account")]),
         ])
         .await;
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
 
         // A registration the API made is not made once more by the other name.
         let said = refresh().await.expect_err("no account");
@@ -2031,7 +2133,7 @@ mod tests {
             (old, vec![Answer::Reply(404, NOT_FOUND)]),
         ])
         .await;
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
 
         let started = std::time::Instant::now();
         let said = refresh().await.expect_err("the device is gone");
@@ -2060,7 +2162,7 @@ mod tests {
             (old, vec![Answer::Reply(401, PAGE)]),
         ])
         .await;
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
 
         // A 401 without the API's envelope still counts, as before there were two names, once
         // the other name has said the same.
@@ -2084,7 +2186,7 @@ mod tests {
             (old, vec![Answer::Reply(404, NOT_FOUND)]),
         ])
         .await;
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
 
         let said = refresh().await.expect_err("the device is gone");
         assert!(matches!(said, AetherError::IdentityRefused(_)), "{said}");
@@ -2107,7 +2209,7 @@ mod tests {
             (old, vec![Answer::Reply(404, PAGE)]),
         ])
         .await;
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
 
         let said = refresh().await.expect_err("no API answered");
         // A 404 page of another server is no refusal of the identity, which would be replaced.
@@ -2134,7 +2236,7 @@ mod tests {
             (old, vec![]),
         ])
         .await;
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
 
         let said = refresh().await.expect_err("the device is gone");
         assert!(matches!(said, AetherError::IdentityRefused(_)), "{said}");
@@ -2154,9 +2256,9 @@ mod tests {
         let _settings = hold_api_settings();
         let (port, seen) =
             api_server(vec![("front.example.com", vec![Answer::Reply(403, PAGE)])]).await;
-        std::env::set_var("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
-        std::env::set_var("AETHER_API_SNI", "front.example.com");
-        std::env::set_var("AETHER_API_HOST", "api.example.com");
+        crate::settings::set("AETHER_API_ADDRESS", format!("127.0.0.1:{port}"));
+        crate::settings::set("AETHER_API_SNI", "front.example.com");
+        crate::settings::set("AETHER_API_HOST", "api.example.com");
 
         let said = refresh().await.expect_err("refused");
         assert_eq!(

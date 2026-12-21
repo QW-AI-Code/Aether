@@ -32,14 +32,19 @@ class CoreSyncDisabled(unittest.TestCase):
         self.assertNotIn('clone_repo', seg)
         self.assertIn('refusing to download', seg)
 
-    def test_core_version_is_vendored_240(self):
-        self.assertEqual(self.read('native/aether/CORE_VERSION').strip(), '2.4.0')
+    # 1.9.0: the engine was deliberately re-vendored from 2.4.0 to 2.5.0 (a
+    # reviewed, manual update - not the automatic sync this suite exists to
+    # forbid), so the locked expectation below moves with it.
+    def test_core_version_is_vendored_250(self):
+        self.assertEqual(self.read('native/aether/CORE_VERSION').strip(), '2.5.0')
 
+    # 1.9.0: PATCHLEVEL and the Gradle version fields were bumped together
+    # with the above; kept in lock-step here on purpose.
     def test_app_version_unchanged(self):
-        self.assertEqual(self.read('PATCHLEVEL').strip(), '1.8.0')
+        self.assertEqual(self.read('PATCHLEVEL').strip(), '1.9.0')
         g = self.read('app/build.gradle.kts')
-        self.assertRegex(g, r'versionName\s*=\s*"1\.8\.0"')
-        self.assertRegex(g, r'versionCode\s*=\s*21\b')
+        self.assertRegex(g, r'versionName\s*=\s*"1\.9\.0"')
+        self.assertRegex(g, r'versionCode\s*=\s*22\b')
 
 
 if __name__ == '__main__':

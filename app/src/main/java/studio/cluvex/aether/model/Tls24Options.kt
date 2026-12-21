@@ -43,6 +43,21 @@ object Tls24Options {
     fun keyShares(raw: String): String? = safeOpt(raw, "-_:", 256)
     fun sigalgs(raw: String): String? = safeOpt(raw, "_:", 1024)
 
+    /**
+     * NAT64 prefix setting (engine core 2.5.0, `AETHER_NAT64`): "auto", "off", a
+     * two-letter country code, or an explicit IPv6 prefix ending in `/96`. The
+     * engine itself re-validates this; this is only the UI-side guard against a
+     * value with stray characters an argv/environment variable cannot carry.
+     */
+    fun nat64(raw: String): String? {
+        val v = raw.trim().lowercase()
+        if (v.isEmpty() || v.length > 80) return null
+        if (v == "auto" || v == "off") return v
+        if (v.length == 2 && v.all { it in 'a'..'z' }) return v
+        val ok = v.all { c -> c in '0'..'9' || c in 'a'..'f' || c == ':' || c == '/' }
+        return if (ok && v.endsWith("/96")) v else null
+    }
+
     /** Colon-separated list of zlib / brotli / zstd. */
     fun certCompression(raw: String): String? =
         safeOpt(raw, ":", 64)?.takeIf { v ->
@@ -73,6 +88,7 @@ object Tls24Options {
         opt("AETHER_API_SNI", apiSni(p.apiSni))
         opt("AETHER_API_HOST", apiHost(p.apiHost))
         opt("AETHER_MASQUE_SNI", masqueSni(p.masqueSni))
+        opt("AETHER_NAT64", nat64(p.nat64))
         opt("AETHER_TLS13_CIPHERS", tls13Ciphers(p.tls13Ciphers))
         opt("AETHER_TLS_KEY_SHARES", keyShares(p.tlsKeyShares))
         opt("AETHER_TLS_SIGALGS", sigalgs(p.tlsSigalgs))

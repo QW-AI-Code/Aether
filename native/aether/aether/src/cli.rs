@@ -1,5 +1,36 @@
 use std::env;
 
+#[derive(Debug, thiserror::Error)]
+pub enum CliError {
+    #[error("{0} requires a value")]
+    MissingValue(String),
+    #[error("unknown option '{0}'\n\n{usage}", usage = USAGE)]
+    UnknownOption(String),
+    #[error(
+        "--tor-reverse and --psiphon-reverse both want to carry the tunnel; pick one, or put the \
+         other inside it with --tor or --psiphon"
+    )]
+    TwoTunnelCarriers,
+    #[error(
+        "tor carries tcp only and warp's wireguard endpoints answer on udp alone, so {0} can \
+         never be reached through tor; use --masque or --gool, which this mode runs over \
+         http/2, or put tor inside the tunnel instead with --tor"
+    )]
+    UdpOverTor(String),
+    #[error(
+        "psiphon carries tcp only and warp's wireguard endpoints answer on udp alone, so {0} can \
+         never be reached through psiphon; use --masque or --gool, which this mode runs over \
+         http/2, or put psiphon inside the tunnel instead with --psiphon"
+    )]
+    UdpOverPsiphon(String),
+    #[error("--bind {0} is not an address and port aether can listen on, such as 127.0.0.1:1819")]
+    BadListen(String),
+    #[error("--register takes masque, wg, gool, gool-classic, mim or all, not '{0}'")]
+    UnknownRegistration(String),
+    #[error("--tor-reverse and --psiphon-reverse both want to carry the registration; pick one")]
+    TwoRegistrationCarriers,
+}
+
 const USAGE: &str = "\
 Aether — a censorship circumvention client. It finds a way out of a filtered
 network, opens an encrypted tunnel, and serves it as a local SOCKS5 proxy.
@@ -18,6 +49,7 @@ flag beats a variable.
   aether --wg --thorough --noize gfw       classic wireguard on a strict network
   aether --gool --wiw-outer 162.159.192.1:2408 --wiw-inner 188.114.96.1:2408
   aether --mim                             two masque hops, for a different exit
+  aether --h3 --handshake-via DE           exit from Germany at full speed
 
 Connection:
   --bind <addr>            local SOCKS5 listen address (default 127.0.0.1:1819)
@@ -58,13 +90,22 @@ Protocol:
                            use classic WireGuard
   --gool, --wiw            use gool: a wireguard warp tunnel carried inside a
                            masque one. The wireguard hop is dialled from
-                           inside warp, so cloudflare gives it another exit
-                           than your own address would get. Its identity is
+                           inside warp through a public NAT64, so cloudflare
+                           puts its exit in that NAT64's country rather than
+                           yours (see --nat64). Its identity is
                            <masque config>-gool.toml: --register gool makes
                            it, and the tunnel registers one from inside warp
                            when there is none
   --gool-peer <ip:port>    the wireguard endpoint gool dials inside the tunnel
                            (default: the one its registration names, port 2408)
+  --nat64 <spec>           how gool reaches its wireguard hop. auto (default)
+                           goes through a public NAT64 in NL, GB, FI or US,
+                           whichever --exit-loc accepts, and dials directly
+                           when none answers or with --handshake-via. A
+                           country, or a list such as NL,GB, uses only the
+                           NAT64s there; /96 prefixes of your own, such as
+                           2a00:1098:2b::1:0:0/96, only those. off always
+                           dials directly
   --gool-classic           the older gool: wireguard tunneled in wireguard
   --mim, --masque-in-masque
                            use MASQUE-in-MASQUE: a masque tunnel carried inside
@@ -119,9 +160,25 @@ Obfuscation:
 MASQUE transport:
   --h2, --http2            use HTTP/2 (TCP) instead of HTTP/3 (QUIC)
   --h3, --quic             use HTTP/3 (QUIC), without asking
-  --no-quic-v2             do not send the QUIC v2 version-negotiation opener
-                           (it is on by default; it opens a path for HTTP/3 on
-                           networks that block QUIC v1 but let QUIC v2 through)
+  --handshake-via <CC|url> make the HTTP/3 handshake through a helper abroad,
+                           then move the connection over to this line: the
+                           exit stays where the helper is, and the traffic
+                           goes direct at full speed. A two-letter region such
+                           as DE starts psiphon there; a socks5:// or http://
+                           URL uses that proxy. The helper has to reach the
+                           Cloudflare node this line reaches (from Iran, DE
+                           does). --exit-loc defaults to the region. It moves
+                           the outer hop of --gool and --mim too, so their
+                           exit follows. Not with --h2 or -6
+  --opener <what>          what goes ahead of every HTTP/3 handshake. Some
+                           networks, Iran's among them, cut a UDP flow they do
+                           not recognise after a dozen packets, and let one
+                           through that starts like a call. stun sends a STUN
+                           request first, quic-v2 a QUIC v2 packet the gateway
+                           answers, off nothing. auto (default) sends both, and
+                           a scan also tries some gateways without the STUN
+                           request and keeps to what answers
+  --no-quic-v2             leave the QUIC v2 packet out of auto
   --h2-peer <ip:port>      override the peer used for the HTTP/2 transport
   --no-data-check          skip the end-to-end data-plane validation
   --validate-secs <n>      seconds to wait for data-plane validation (default 10)
@@ -139,18 +196,31 @@ MASQUE transport:
 TLS:
   the TLS handshakes of the tunnel and its setup, MASQUE over HTTP/2 and HTTP/3,
   the calls to the WARP API and the DoH lookup of --ech-dns, have Chrome's
-  fingerprint as BoringSSL writes it, with what these change; certificates go
-  unchecked, but for the MASQUE gateway's with --team or --tls-verify
-  --masque-sni <name>      the server name the MASQUE handshakes, over HTTP/3 and
-                           HTTP/2, put in their ClientHello (default
-                           www.cloudflare.com; the WARP client sends
-                           consumer-masque.cloudflareclient.com); the HTTP host,
+  fingerprint as BoringSSL writes it, with what these change. The Zero Trust
+  sign-in and the bridge fetches check the server's certificate against the
+  system's roots; with --team or --tls-verify, the WARP API calls and the DoH
+  lookup do too, and the MASQUE gateway's is held to aether's pins
+  --masque-sni <names>     the server names the MASQUE handshakes, over HTTP/3 and
+                           HTTP/2, put in their ClientHello: one name to always
+                           send it, a comma list to pick from, or auto (default:
+                           www.cloudflare.com first, then a few more names of
+                           Cloudflare's own). A scan tries about one gateway in
+                           four with another name of the list, or with another
+                           opener; when only those answer, the run moves to
+                           that and keeps it for the next start. The WARP
+                           client sends
+                           consumer-masque.cloudflareclient.com; the HTTP host,
                            the :authority of the CONNECT request, stays
                            cloudflareaccess.com. With --ech it is the name
                            inside the encrypted ClientHello
   --tls-verify             hold the certificate of the MASQUE gateway to the
-                           pins aether carries (on by default with --team;
-                           AETHER_TLS_VERIFY=0 turns it off)
+                           pins aether carries, and check the WARP API's and
+                           the DoH lookup's against the system's roots (on by
+                           default with --team; AETHER_TLS_VERIFY=0 turns it
+                           off)
+  --insecure               skip the root checks: of the Zero Trust sign-in, the
+                           bridge fetches, the WARP API calls and the DoH
+                           lookup. The MASQUE gateway stays pinned
   --ech <auto|base64>      enable Encrypted Client Hello on the MASQUE handshakes
                            and the calls to the WARP API, with the key looked up
                            (auto) or given in base64; without a key it can
@@ -288,6 +358,8 @@ Tor:
                            <config>-psiphon beside the identity file)
   --psiphon-bin <path>     the psiphon-tunnel-core binary to run, when it is not
                            next to aether, in ./pt, or on PATH
+  --native-lib-dir <dir>   Android nativeLibraryDir searched for libpsiphon.so
+                           and liblyrebird.so before writable paths
   --psiphon-server-entries <path>
                            a file of server entries psiphon starts with, in the
                            form the remote list unpacks to, so that the first
@@ -419,6 +491,7 @@ Environment variables:
   AETHER_PSIPHON_REGION            --psiphon-region
   AETHER_PSIPHON_DIR               --psiphon-dir
   AETHER_PSIPHON_BIN               --psiphon-bin
+  AETHER_NATIVE_LIB_DIR            --native-lib-dir
   AETHER_PSIPHON_SERVER_ENTRIES    --psiphon-server-entries
   AETHER_PSIPHON_READY_SECS        how long to wait for psiphon to tunnel (180)
   AETHER_TOR_DIR                   --tor-dir
@@ -436,6 +509,7 @@ Environment variables:
   AETHER_WG_PEER                   --wg-peer
   AETHER_PROTOCOL                  --protocol: masque, wg, gool or mim
   AETHER_GOOL_INNER                --gool-peer
+  AETHER_NAT64                     --nat64
   AETHER_GOOL_MODE                 classic for --gool-classic
   AETHER_WIW_OUTER_PEER            --wiw-outer
   AETHER_WIW_INNER_PEER            --wiw-inner
@@ -446,7 +520,9 @@ Environment variables:
   AETHER_SCAN                      --scan
   AETHER_NOIZE                     --noize
   AETHER_MASQUE_HTTP2              --h2 (1), or --h3 (0)
-  AETHER_QUIC_V2                   0 for --no-quic-v2 (the opener is on by default)
+  AETHER_HANDSHAKE_VIA             --handshake-via
+  AETHER_OPENER                    --opener
+  AETHER_QUIC_V2                   0 for --no-quic-v2
   AETHER_MASQUE_H2_PEER            --h2-peer
   AETHER_MASQUE_NO_DATA_CHECK      --no-data-check, MASQUE side
   AETHER_WG_NO_DATA_CHECK          --no-data-check, WireGuard side
@@ -461,6 +537,7 @@ Environment variables:
   AETHER_MASQUE_H2_FRAGMENT_DELAY  --fragment-delay
   AETHER_MASQUE_SNI                --masque-sni
   AETHER_TLS_VERIFY                --tls-verify (on by default with --team)
+  AETHER_INSECURE                  1 for --insecure
   AETHER_ECH                       --ech
   AETHER_ECH_DNS                   --ech-dns
   AETHER_ECH_DOMAIN                --ech-domain
@@ -561,9 +638,8 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
         macro_rules! next_value {
             () => {{
                 i += 1;
-                args.get(i).ok_or_else(|| {
-                    crate::error::AetherError::Other(format!("{arg} requires a value"))
-                })?
+                args.get(i)
+                    .ok_or_else(|| CliError::MissingValue(arg.to_string()))?
             }};
         }
 
@@ -608,6 +684,7 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
             "--psiphon-cdn-sets" => set("AETHER_PSIPHON_CDN_SETS", next_value!()),
             "--psiphon-dir" => set("AETHER_PSIPHON_DIR", next_value!()),
             "--psiphon-bin" => set("AETHER_PSIPHON_BIN", next_value!()),
+            "--native-lib-dir" => set("AETHER_NATIVE_LIB_DIR", next_value!()),
             "--psiphon-server-entries" => set("AETHER_PSIPHON_SERVER_ENTRIES", next_value!()),
             "--mark" => set("AETHER_MARK", next_value!()),
             "--exit-loc" => set("AETHER_EXIT_LOC", next_value!()),
@@ -641,6 +718,7 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
                 set("AETHER_PROTOCOL", "gool");
                 set("AETHER_GOOL_INNER", next_value!())
             }
+            "--nat64" => set("AETHER_NAT64", next_value!()),
             "--gool-classic" => {
                 set("AETHER_PROTOCOL", "gool");
                 set("AETHER_GOOL_MODE", "classic")
@@ -663,6 +741,8 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
 
             "--h2" | "--http2" => set("AETHER_MASQUE_HTTP2", "1"),
             "--h3" | "--quic" => set("AETHER_MASQUE_HTTP2", "0"),
+            "--handshake-via" => set("AETHER_HANDSHAKE_VIA", next_value!()),
+            "--opener" => set("AETHER_OPENER", next_value!()),
             "--no-quic-v2" => set("AETHER_QUIC_V2", "0"),
             "--h2-peer" => set("AETHER_MASQUE_H2_PEER", next_value!()),
             "--masque-sni" => set("AETHER_MASQUE_SNI", next_value!()),
@@ -728,14 +808,13 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
             "--disable-session-ticket" => set("AETHER_DISABLE_SESSION_TICKET", "1"),
             "--disable-extension-permutation" => set("AETHER_DISABLE_EXTENSION_PERMUTATION", "1"),
             "--tls-verify" => set("AETHER_TLS_VERIFY", "1"),
+            "--insecure" => set("AETHER_INSECURE", "1"),
             "--perf" => set("AETHER_PERF_PROFILE", next_value!()),
             "--log-level" => set("AETHER_LOG_LEVEL", next_value!()),
             "--verbose" => set("AETHER_LOG_LEVEL", "debug"),
 
             other => {
-                return Err(crate::error::AetherError::Other(format!(
-                    "unknown option '{other}'\n\n{USAGE}"
-                )));
+                return Err(CliError::UnknownOption(other.to_string()).into());
             }
         }
 
@@ -746,14 +825,14 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
 }
 
 fn set(key: &str, value: &str) {
-    std::env::set_var(key, value);
+    crate::settings::set(key, value);
 }
 
 fn append(key: &str, value: &str) {
-    match std::env::var(key) {
+    match crate::settings::var(key) {
         Ok(existing) if !existing.trim().is_empty() => {
-            std::env::set_var(key, format!("{existing};{value}"))
+            crate::settings::set(key, format!("{existing};{value}"))
         }
-        _ => std::env::set_var(key, value),
+        _ => crate::settings::set(key, value),
     }
 }

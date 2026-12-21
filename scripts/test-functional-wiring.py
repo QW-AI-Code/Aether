@@ -223,10 +223,12 @@ class FunctionalWiring(unittest.TestCase):
         self.assertIn('"ladder-cancelled"', service)
 
     def test_version_unchanged(self):
+        # 1.9.0: the engine re-vendor and the version bump that went with it
+        # (see scripts/test-core-sync-disabled.py) moved this lock forward too.
         gradle = (ROOT / 'app/build.gradle.kts').read_text()
-        self.assertIn('versionName = "1.8.0"', gradle)
-        self.assertIn('versionCode = 21', gradle)
-        self.assertEqual('1.8.0', (ROOT / 'PATCHLEVEL').read_text().strip())
+        self.assertIn('versionName = "1.9.0"', gradle)
+        self.assertIn('versionCode = 22', gradle)
+        self.assertEqual('1.9.0', (ROOT / 'PATCHLEVEL').read_text().strip())
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

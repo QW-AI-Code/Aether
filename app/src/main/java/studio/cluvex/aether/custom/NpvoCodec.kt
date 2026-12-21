@@ -61,7 +61,7 @@ internal object NpvoCodec {
             val profile = obj["v2rayProfile"] as? JsonObject ?: throw ConfigImportException("NPVO1 V2Ray profile missing")
             val decodedProfile = substitute(profile, 0) as JsonObject
             fun value(key: String) = (decodedProfile[key] as? JsonPrimitive)?.content.orEmpty()
-            if (value("configType").toIntOrNull() !in setOf(1, 3, 5, 6)) throw ConfigImportException("unsupported NPVO1 server type")
+            if (value("configType").toIntOrNull() !in setOf(1, 3, 4, 5, 6)) throw ConfigImportException("unsupported NPVO1 server type")
             if (value("server").isBlank() || value("serverPort").toIntOrNull() !in 1..65535)
                 throw ConfigImportException("invalid NPVO1 endpoint")
             if (value("password").isBlank()) throw ConfigImportException("NPVO1 credentials missing")

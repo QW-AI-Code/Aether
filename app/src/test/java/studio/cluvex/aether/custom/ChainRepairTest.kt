@@ -67,10 +67,10 @@ class ChainRepairTest {
         }
     }
     @Test fun `notice is for actual release and retains troubleshooting`() {
-        val news=Announcements.forVersion("1.8.0")
-        assertEquals("1.8.0",news.version)
+        val news=Announcements.forVersion("1.9.0")
+        assertEquals("1.9.0",news.version)
         val text=news.blocks.toString();assertTrue(text.contains("حالت پرواز"));assertTrue(text.contains("اگر به هیچ وجه متصل نشدید"))
-        assertTrue(text.contains("1.8.0"));assertTrue(!text.contains("1.7.0"));assertTrue(text.contains("chatgpt.com"));assertEquals(1,Announcements.all.size)
+        assertTrue(text.contains("1.9.0"));assertTrue(text.contains("NAT64"));assertEquals(1,Announcements.all.size)
     }
     @Test fun `private samples export actual session json for isolated chain probes`() {
         val root=System.getenv("AETHER_CHAIN_FIXTURES")?.let(::File)

@@ -80,6 +80,17 @@ fun LazyListScope.tls24Sections(
                 help = stringResource(R.string.api_host_help),
                 aiTopic = AiTopic.API_HOST,
             )
+            RowDivider(inset = false)
+            Tls24TextBlock(
+                value = profile.nat64,
+                onValueChange = { onProfileChange(profile.copy(nat64 = it.trim())) },
+                enabled = editable,
+                isError = Tls24Options.invalid(profile.nat64, Tls24Options.nat64(profile.nat64)),
+                label = stringResource(R.string.nat64_label),
+                placeholder = "auto",
+                help = stringResource(R.string.nat64_help),
+                aiTopic = AiTopic.NAT64,
+            )
         }
     }
 

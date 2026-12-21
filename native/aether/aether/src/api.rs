@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -255,16 +255,16 @@ impl IdentitySummary {
 
 pub fn identity_path(base: &str, transport: Transport, team: Option<&str>) -> String {
     match team {
-        Some(team) => crate::derive_sibling_path(base, &format!("team-{team}")),
+        Some(team) => crate::provision::derive_sibling_path(base, &format!("team-{team}")),
         None => match transport {
-            Transport::Masque => crate::derive_sibling_path(base, "masque"),
+            Transport::Masque => crate::provision::derive_sibling_path(base, "masque"),
             Transport::WireGuard => base.to_string(),
         },
     }
 }
 
 pub fn lastconn_path(identity_path: &str) -> String {
-    crate::lastconn_path(identity_path)
+    crate::provision::lastconn_path(identity_path)
 }
 
 pub fn load_identity(path: &str) -> Result<Option<Identity>> {
@@ -298,7 +298,7 @@ pub async fn provision_identity(request: &ProvisionRequest) -> Result<Identity> 
     } else {
         identity
     };
-    crate::enable_warp_on(&identity).await?;
+    crate::provision::enable_warp_on(&identity).await?;
     Ok(identity)
 }
 
@@ -402,7 +402,7 @@ pub async fn scan(identity: &Identity, request: &ScanRequest, cancel: &Cancel) -
     match request.transport {
         Transport::Masque => {
             let probe = prober::MasqueProbe {
-                sni: quic::masque_sni()?,
+                guises: Arc::from(prober::guises()?),
                 authority: quic::default_authority().to_string(),
                 path: quic::default_path().to_string(),
                 cert_pem: Arc::from(identity.cert_pem.clone()),
@@ -411,10 +411,16 @@ pub async fn scan(identity: &Identity, request: &ScanRequest, cancel: &Cancel) -
                 noize: request.noize.clone(),
                 ports: request.ports.clone(),
                 ip: request.ip,
-                local_ipv4: crate::parse_local_v4(&identity.ipv4),
+                local_ipv4: crate::modes::parse_local_v4(&identity.ipv4),
             };
             let mode = prober::ScanMode::parse(&request.mode);
-            let best = guard(cancel, prober::hunt_best_gateway(&probe, mode)).await?;
+            let avoid: HashSet<IpAddr> = request.excluded.iter().map(|peer| peer.ip()).collect();
+            let best = guard(
+                cancel,
+                prober::hunt_best_gateway_avoiding(&probe, mode, &avoid),
+            )
+            .await?;
+            probe.guises[best.guise].adopt();
             Ok(Endpoint {
                 ip: best.ip,
                 port: best.port,
@@ -426,7 +432,7 @@ pub async fn scan(identity: &Identity, request: &ScanRequest, cancel: &Cancel) -
                 private_key: Arc::new(identity.private_key_bytes()?),
                 peer_public_key: Arc::new(identity.peer_public_key_bytes()?),
                 client_id: identity.client_id,
-                local_ipv4: wg_local_v4(identity)?,
+                local_ipv4: identity.local_ipv4()?,
                 aethernoize: request.aethernoize.clone(),
                 ports: request.ports.clone(),
                 ip: request.ip,
@@ -443,13 +449,6 @@ pub async fn scan(identity: &Identity, request: &ScanRequest, cancel: &Cancel) -
     }
 }
 
-fn wg_local_v4(identity: &Identity) -> Result<Ipv4Addr> {
-    identity
-        .ipv4
-        .parse()
-        .map_err(|_| AetherError::Other(format!("identity has an unusable ipv4 {}", identity.ipv4)))
-}
-
 #[derive(Debug, Clone)]
 pub struct TunnelSpec {
     pub transport: Transport,
@@ -458,6 +457,7 @@ pub struct TunnelSpec {
     /// The ECHConfigList the MASQUE handshakes of the job offer, the tunnel's and the check's;
     /// with none, the server name goes out in the clear.
     pub ech: Option<Vec<u8>>,
+    pub noize: noize::NoizeConfig,
     pub aethernoize: aethernoize::AetherNoizeConfig,
     pub keepalive: u16,
     pub verify_timeout: Duration,
@@ -470,6 +470,7 @@ impl TunnelSpec {
             socks: SocketAddr::from(([127, 0, 0, 1], 1819)),
             http: None,
             ech: None,
+            noize: noize::from_profile("firewall"),
             aethernoize: aethernoize::from_profile("balanced"),
             keepalive: 5,
             verify_timeout: Duration::from_secs(10),
@@ -487,6 +488,7 @@ impl TunnelSpec {
     }
 
     pub fn with_profile(mut self, profile: &str) -> Self {
+        self.noize = noize::from_profile(profile);
         self.aethernoize = aethernoize::from_profile(profile);
         self
     }
@@ -519,23 +521,31 @@ pub async fn verify_endpoint(
         Transport::Masque => {
             // The check offers the job's ECH key, as its tunnel would.
             let ech = spec.ech.clone();
-            let attempt = async { Ok(crate::quick_verify_masque_peer(identity, peer, ech).await) };
+            let attempt = async {
+                Ok(crate::modes::masque::quick_verify_masque_peer(
+                    identity,
+                    peer,
+                    ech,
+                    spec.noize.clone(),
+                )
+                .await)
+            };
             guard(cancel, attempt).await
         }
         Transport::WireGuard => {
             let private_key = identity.private_key_bytes()?;
             let peer_public = identity.peer_public_key_bytes()?;
-            let local_ipv4 = wg_local_v4(identity)?;
-            let attempt = wireguard::verify_endpoint(
+            let local_ipv4 = identity.local_ipv4()?;
+            let probe = wireguard::Probe {
                 peer,
                 private_key,
                 peer_public,
-                identity.client_id,
+                client_id: identity.client_id,
                 local_ipv4,
-                &spec.aethernoize,
-                spec.verify_timeout,
-                Some(spec.keepalive),
-            );
+                aethernoize: &spec.aethernoize,
+                keepalive: Some(spec.keepalive),
+            };
+            let attempt = wireguard::verify_endpoint(&probe, spec.verify_timeout);
             match guard(cancel, attempt).await {
                 Ok(_) => Ok(true),
                 Err(AetherError::Cancelled) => Err(AetherError::Cancelled),
@@ -554,25 +564,34 @@ pub async fn connect(
     spec: &TunnelSpec,
     cancel: &Cancel,
 ) -> Result<()> {
+    let _handoff = crate::handoff::session();
     match spec.http {
-        Some(listen) => std::env::set_var("AETHER_HTTP_PROXY", listen.to_string()),
-        None => std::env::remove_var("AETHER_HTTP_PROXY"),
+        Some(listen) => crate::settings::set("AETHER_HTTP_PROXY", listen.to_string()),
+        None => crate::settings::remove("AETHER_HTTP_PROXY"),
     }
     // Held for this one tunnel, from before it comes up until it ends; a cancel lets them go at once,
     // so the next tunnel can bind them as soon as this call returns. One that breaks ends it.
     let attempt = async {
         let (broken, mut breaks) = tokio::sync::mpsc::unbounded_channel();
-        let listeners = crate::Listeners::bind(spec.socks, broken).await?;
+        let listeners = crate::modes::Listeners::bind(spec.socks, broken).await?;
         let tunnel = async {
             match spec.transport {
                 Transport::Masque => {
-                    crate::run_masque_tunnel(identity, peer, spec.ech.clone(), &listeners).await
+                    crate::modes::masque::run_masque_tunnel(
+                        identity,
+                        peer,
+                        spec.ech.clone(),
+                        spec.noize.clone(),
+                        &listeners,
+                    )
+                    .await
                 }
                 Transport::WireGuard => {
-                    crate::run_wireguard_tunnel(
+                    crate::modes::wireguard::run_wireguard_tunnel(
                         identity.clone(),
                         peer,
                         spec.aethernoize.clone(),
+                        spec.keepalive,
                         &listeners,
                     )
                     .await

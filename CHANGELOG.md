@@ -1,3 +1,10 @@
+## 1.9.0 (versionCode 22)
+
+- Engine core raised 2.4.0 -> 2.5.0. Upstream split `lib.rs`'s connect logic into `modes::{masque,mim,wireguard,gool,endpoints}`; every app patch (CUBIC congestion control feature pin, quick-reconnect RTT/handshake budget, scan-rtt-floor, tor-only+psiphon chain carry-through, masque-in-masque QUIC-first fallback with HTTP/2, dead-peer timeout 6x ratio, build-provenance stamp, ironclad h2-carrier check, smart-routes-dns recalled-block) ported onto the new module layout; `wg_prober`/`netstack`/`socks`/`psiphon`/`prober`/`quic`/`upstream`/`routing`/`sysprofile` three-way merged against the new core, each conflict resolved by hand (see native/aether CORE_PORT or the engine's own module history).
+- New engine-only modules adopted wholesale (no app patch needed): `settings`, `handoff`, `opener`, `nat64`, `carrier`, `prompt`, `provision`, `relay`, `sni`, `modes::{gool,endpoints}`.
+- `Cargo.lock` refreshed against core 2.5.0; `smoltcp` 0.12.0 / `heapless` 0.8.0 / `defmt` 0.3.101 pin-down kept (upstream's 0.14.0 line still ships without a congestion-control algorithm); `boring`/`tokio-boring` 5.3.
+- `.upstream-baseline` refreshed to core 2.5.0 pristine copies of the 11 previously-patched files + `Cargo.toml`.
+
 ## 1.8.0 (versionCode 21)
 
 - Lantern (same version): two new backends, `LANTERN` and `LANTERN_PSIPHON`, and a `LANTERN` node in the chain builder. `liblantern.so` = radiance 3b8106b (`novpn`) + `native/lantern/aetherlantern`, built by `scripts/build-lantern.sh` (optional CI step, never fails the release). Runs like the custom-config Xray hop: `connectLantern` -> `finishCustom` / `connectPsiphonOnly` with Lantern as upstream.

@@ -1000,6 +1000,8 @@
     <string name="api_sni_help">The server name the ClientHello of those API calls sends.</string>
     <string name="api_host_label">API host</string>
     <string name="api_host_help">The HTTP host of those API calls.</string>
+    <string name="nat64_label">NAT64 prefix</string>
+    <string name="nat64_help">Lets the engine reach IPv4-only services from an IPv6-only network. \"auto\", \"off\", a two-letter country code, or an explicit /96 prefix. Empty leaves it off.</string>
     <string name="tls24_cert_caption">Certificate checks</string>
     <string name="trust_anchors_label">Trust anchor IDs</string>
     <string name="trust_anchors_help">Dotted IDs separated by a colon. Empty = none.</string>

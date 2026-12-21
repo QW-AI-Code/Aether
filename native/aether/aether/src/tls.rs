@@ -9,8 +9,8 @@ use boring::ssl::{
     SslVerifyMode, SslVersion,
 };
 use boring::x509::X509;
-use ring::digest;
 use foreign_types_shared::ForeignTypeRef;
+use ring::digest;
 
 use crate::consts;
 use crate::error::{AetherError, Result};
@@ -123,7 +123,7 @@ pub const TLS_CIPHERS: CipherOption = CipherOption {
 impl CipherOption {
     /// The cipher string given to the option; None when it is not given.
     pub fn configured(&self) -> Option<String> {
-        std::env::var(self.variable)
+        crate::settings::var(self.variable)
             .ok()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
@@ -254,9 +254,214 @@ impl Default for Fingerprint {
     }
 }
 
+pub fn load_os_roots(builder: &mut SslContextBuilder) -> usize {
+    #[cfg(windows)]
+    {
+        load_windows_root_store(builder)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::path::Path;
+
+        if let Ok(path) = std::env::var("SSL_CERT_FILE") {
+            let trimmed = path.trim();
+            if !trimmed.is_empty()
+                && Path::new(trimmed).is_file()
+                && builder.set_ca_file(trimmed).is_ok()
+            {
+                return 1;
+            }
+        }
+        for path in [
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/ssl/cert.pem",
+            "/etc/ssl/certs/ca-bundle.crt",
+            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+        ] {
+            if Path::new(path).is_file() && builder.set_ca_file(path).is_ok() {
+                return 1;
+            }
+        }
+        let mut loaded = 0usize;
+        if let Ok(dir) = std::env::var("SSL_CERT_DIR") {
+            let trimmed = dir.trim();
+            if !trimmed.is_empty()
+                && Path::new(trimmed).is_dir()
+                && builder
+                    .load_verify_locations(None, Some(Path::new(trimmed)))
+                    .is_ok()
+            {
+                loaded += 1;
+            }
+        }
+        for dir in [
+            "/apex/com.android.conscrypt/cacerts",
+            "/system/etc/security/cacerts",
+        ] {
+            if Path::new(dir).is_dir()
+                && builder
+                    .load_verify_locations(None, Some(Path::new(dir)))
+                    .is_ok()
+            {
+                loaded += 1;
+            }
+        }
+        if loaded > 0 {
+            return loaded;
+        }
+        if Path::new("/etc/ssl/certs").is_dir() && builder.set_default_verify_paths().is_ok() {
+            return 1;
+        }
+        0
+    }
+}
+
+#[cfg(windows)]
+fn cached_windows_root_ders() -> &'static [Vec<u8>] {
+    use std::sync::OnceLock;
+
+    const X509_ASN_ENCODING: u32 = 0x0000_0001;
+    const CERT_STORE_PROV_SYSTEM_W: *const c_void = 10 as *const c_void;
+    const CERT_SYSTEM_STORE_CURRENT_USER: u32 = 0x0001_0000;
+    const CERT_STORE_READONLY_FLAG: u32 = 0x0000_8000;
+    const CRYPT_E_NOT_FOUND: u32 = 0x8009_2004;
+    const SERVER_AUTH_OID: &str = "1.3.6.1.5.5.7.3.1";
+    const ANY_EKU_OID: &str = "2.5.29.37.0";
+
+    #[repr(C)]
+    struct CertContext {
+        encoding_type: u32,
+        cert_encoded: *const u8,
+        cert_encoded_len: u32,
+        cert_info: *mut c_void,
+        cert_store: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct CertEnhKeyUsage {
+        c_usage_identifier: u32,
+        rgpsz_usage_identifier: *const *const c_char,
+    }
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CertOpenStore(
+            store_provider: *const c_void,
+            encoding_type: u32,
+            crypt_prov: usize,
+            flags: u32,
+            para: *const c_void,
+        ) -> *mut c_void;
+        fn CertEnumCertificatesInStore(
+            store: *mut c_void,
+            prev: *const CertContext,
+        ) -> *const CertContext;
+        fn CertGetEnhancedKeyUsage(
+            cert_context: *const CertContext,
+            flags: u32,
+            usage: *mut c_void,
+            usage_len: *mut u32,
+        ) -> i32;
+        fn CertCloseStore(store: *mut c_void, flags: u32) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLastError() -> u32;
+        fn SetLastError(err: u32);
+    }
+
+    unsafe fn allows_server_auth(ctx: *const CertContext) -> bool {
+        let mut needed: u32 = 0;
+        SetLastError(0);
+        if CertGetEnhancedKeyUsage(ctx, 0, ptr::null_mut(), &mut needed) == 0 {
+            return GetLastError() == CRYPT_E_NOT_FOUND;
+        }
+        if (needed as usize) < std::mem::size_of::<CertEnhKeyUsage>() {
+            return false;
+        }
+        let words = (needed as usize).div_ceil(std::mem::size_of::<usize>());
+        let mut buf = vec![0usize; words];
+        SetLastError(0);
+        if CertGetEnhancedKeyUsage(ctx, 0, buf.as_mut_ptr().cast(), &mut needed) == 0 {
+            return false;
+        }
+        let usage = &*(buf.as_ptr().cast::<CertEnhKeyUsage>());
+        if usage.c_usage_identifier == 0 {
+            return GetLastError() == CRYPT_E_NOT_FOUND;
+        }
+        if usage.rgpsz_usage_identifier.is_null() {
+            return false;
+        }
+        let oids = std::slice::from_raw_parts(
+            usage.rgpsz_usage_identifier,
+            usage.c_usage_identifier as usize,
+        );
+        oids.iter().any(|&oid_ptr| {
+            !oid_ptr.is_null()
+                && CStr::from_ptr(oid_ptr)
+                    .to_str()
+                    .is_ok_and(|oid| oid == SERVER_AUTH_OID || oid == ANY_EKU_OID)
+        })
+    }
+
+    static ROOTS: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+    ROOTS.get_or_init(|| {
+        let store_name: Vec<u16> = "ROOT\0".encode_utf16().collect();
+        let mut ders = Vec::new();
+        unsafe {
+            let store = CertOpenStore(
+                CERT_STORE_PROV_SYSTEM_W,
+                0,
+                0,
+                CERT_SYSTEM_STORE_CURRENT_USER | CERT_STORE_READONLY_FLAG,
+                store_name.as_ptr().cast(),
+            );
+            if store.is_null() {
+                return ders;
+            }
+            let mut prev: *const CertContext = ptr::null();
+            loop {
+                let ctx = CertEnumCertificatesInStore(store, prev);
+                if ctx.is_null() {
+                    break;
+                }
+                let len = (*ctx).cert_encoded_len as usize;
+                if ((*ctx).encoding_type & X509_ASN_ENCODING) != 0
+                    && !(*ctx).cert_encoded.is_null()
+                    && len > 0
+                    && len < 65536
+                    && allows_server_auth(ctx)
+                {
+                    let der = std::slice::from_raw_parts((*ctx).cert_encoded, len);
+                    ders.push(der.to_vec());
+                }
+                prev = ctx;
+            }
+            let _ = CertCloseStore(store, 0);
+        }
+        ders
+    })
+}
+
+#[cfg(windows)]
+fn load_windows_root_store(builder: &mut SslContextBuilder) -> usize {
+    let mut loaded = 0usize;
+    let store = builder.cert_store_mut();
+    for der in cached_windows_root_ders() {
+        if let Ok(x509) = X509::from_der(der) {
+            if store.add_cert(x509).is_ok() {
+                loaded += 1;
+            }
+        }
+    }
+    loaded
+}
+
 /// The value of the environment variable `variable`, trimmed, unless it is not set or blank.
 fn listed(variable: &str) -> Option<String> {
-    std::env::var(variable)
+    crate::settings::var(variable)
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -274,9 +479,7 @@ impl Fingerprint {
     /// (AETHER_DISABLE_SCT), --disable-session-ticket (AETHER_DISABLE_SESSION_TICKET) and
     /// --disable-extension-permutation (AETHER_DISABLE_EXTENSION_PERMUTATION).
     pub fn configured() -> Self {
-        let on = |variable: &str| {
-            std::env::var(variable).is_ok_and(|value| crate::fragment::is_truthy(&value))
-        };
+        let on = |variable: &str| crate::settings::flag(variable);
         Fingerprint {
             ciphers: TLS_CIPHERS.configured(),
             tls13_ciphers: listed("AETHER_TLS13_CIPHERS"),
@@ -815,9 +1018,7 @@ fn ask_server_padding(ssl: &mut SslRef, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// The ALPN list in wire format of HTTP/2 then HTTP/1.1, as `check_tls_options` checks the
-/// options with.
-const ALPN_H2_HTTP1: &[u8] = b"\x02h2\x08http/1.1";
+pub(crate) const ALPN_H2_HTTP1: &[u8] = b"\x02h2\x08http/1.1";
 
 /// Checks the TLS options as the core starts: a cipher string, a TLS 1.3 suite list, a group
 /// list, key shares, signature algorithms, certificate compression, an ALPS codepoint, trust
@@ -903,13 +1104,15 @@ const OPTION_VARIABLES: [&str; 18] = [
 /// handshake: they start out clear, and are cleared again as it ends. A test that holds
 /// AETHER_UPSTREAM as well takes that first.
 #[cfg(test)]
-pub(crate) struct OptionsHeld(tokio::sync::MutexGuard<'static, ()>);
+pub(crate) struct OptionsHeld {
+    _held: tokio::sync::MutexGuard<'static, ()>,
+}
 
 #[cfg(test)]
 impl Drop for OptionsHeld {
     fn drop(&mut self) {
         for variable in OPTION_VARIABLES {
-            std::env::remove_var(variable);
+            crate::settings::remove(variable);
         }
     }
 }
@@ -923,9 +1126,11 @@ pub(crate) async fn hold_options() -> OptionsHeld {
         .lock()
         .await;
     for variable in OPTION_VARIABLES {
-        std::env::remove_var(variable);
+        crate::settings::remove(variable);
     }
-    OptionsHeld(held)
+    crate::sni::forget();
+    crate::opener::forget();
+    OptionsHeld { _held: held }
 }
 
 pub struct TlsParams<'a> {
@@ -937,20 +1142,29 @@ pub struct TlsParams<'a> {
     /// against these pins instead of relying on standard CA chain validation.
     /// This allows the TLS handshake to succeed even when SNI is spoofed for DPI bypass,
     /// while still preventing MITM attacks.
-    pub expected_pins: &'a [&'a [u8]],
+    pub expected_pins: &'a [consts::Pin],
 }
 
-/// Install TLS verification on an `SslContextBuilder`.
-///
-fn verify_enabled() -> bool {
-    match std::env::var("AETHER_TLS_VERIFY") {
-        Ok(value) => matches!(value.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"),
-        Err(_) => team_run(),
+pub(crate) fn verify_enabled() -> bool {
+    verification_wanted(
+        crate::settings::var("AETHER_TLS_VERIFY").ok().as_deref(),
+        crate::settings::var("AETHER_TEAM").ok().as_deref(),
+    )
+}
+
+pub(crate) fn insecure() -> bool {
+    crate::settings::flag("AETHER_INSECURE")
+}
+
+pub(crate) fn verify_web() -> bool {
+    verify_enabled() && !insecure()
+}
+
+fn verification_wanted(tls_verify: Option<&str>, team: Option<&str>) -> bool {
+    match tls_verify {
+        Some(value) => crate::settings::is_truthy(value),
+        None => team.is_some_and(|team| !team.trim().is_empty()),
     }
-}
-
-fn team_run() -> bool {
-    std::env::var("AETHER_TEAM").is_ok_and(|team| !team.trim().is_empty())
 }
 
 fn spki_sha256(cert: &boring::x509::X509Ref) -> Option<[u8; 32]> {
@@ -965,7 +1179,7 @@ fn spki_sha256(cert: &boring::x509::X509Ref) -> Option<[u8; 32]> {
 pub fn install_verification(
     builder: &mut SslContextBuilder,
     pin_endpoint: bool,
-    expected_pins: &[&[u8]],
+    expected_pins: &[consts::Pin],
 ) -> Result<()> {
     if !verify_enabled() {
         builder.set_verify(SslVerifyMode::NONE);
@@ -977,35 +1191,60 @@ pub fn install_verification(
     }
 
     if pin_endpoint && !expected_pins.is_empty() {
-        let pins: Vec<Vec<u8>> = expected_pins.iter().map(|p| p.to_vec()).collect();
-        builder.set_custom_verify_callback(SslVerifyMode::PEER, move |ssl| {
-            let leaf_cert = ssl.peer_certificate().ok_or_else(|| {
-                log::warn!("tls pin: no peer certificate presented");
-                SslVerifyError::Invalid(boring::ssl::SslAlert::BAD_CERTIFICATE)
-            })?;
-            let hash = spki_sha256(&leaf_cert).ok_or_else(|| {
-                log::warn!("tls pin: failed to compute SPKI hash");
-                SslVerifyError::Invalid(boring::ssl::SslAlert::INTERNAL_ERROR)
-            })?;
-            if pins.iter().any(|pin| pin.as_slice() == hash.as_slice()) {
-                Ok(())
-            } else {
-                Err(SslVerifyError::Invalid(
-                    boring::ssl::SslAlert::CERTIFICATE_UNKNOWN,
-                ))
-            }
-        });
+        install_pins(builder, expected_pins);
         announce_once(format!(
             "tls verification: pin-based ({} pins loaded)",
             expected_pins.len()
         ));
     } else {
         builder.set_verify(SslVerifyMode::NONE);
-        announce_once(
-            "tls verification: none (--tls-verify set but no pins configured)".to_string(),
-        );
+        announce_once("tls verification: none, this connection has no pins to check".to_string());
     }
     Ok(())
+}
+
+fn install_pins(builder: &mut SslContextBuilder, expected_pins: &[consts::Pin]) {
+    let pins = expected_pins.to_vec();
+    builder.set_custom_verify_callback(SslVerifyMode::PEER, move |ssl| {
+        if ssl.get_ech_name_override().is_some() {
+            return Ok(());
+        }
+        let leaf_cert = ssl.peer_certificate().ok_or_else(|| {
+            log::warn!("tls pin: no peer certificate presented");
+            SslVerifyError::Invalid(boring::ssl::SslAlert::BAD_CERTIFICATE)
+        })?;
+        let hash = spki_sha256(&leaf_cert).ok_or_else(|| {
+            log::warn!("tls pin: failed to compute SPKI hash");
+            SslVerifyError::Invalid(boring::ssl::SslAlert::INTERNAL_ERROR)
+        })?;
+        match pins.iter().find(|pin| pin.spki_sha256 == hash) {
+            Some(pin) => {
+                log::debug!(
+                    "tls pin: the gateway's key is the pinned one of {}",
+                    pin.name
+                );
+                Ok(())
+            }
+            None => {
+                warn_unpinned(&hash);
+                Err(SslVerifyError::Invalid(
+                    boring::ssl::SslAlert::CERTIFICATE_UNKNOWN,
+                ))
+            }
+        }
+    });
+}
+
+fn warn_unpinned(key: &[u8; 32]) {
+    static WARNED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if WARNED.set(()).is_ok() {
+        log::warn!(
+            "[-] tls pin: the gateway's key {} is none of the keys aether pins; if Cloudflare has changed its key, AETHER_TLS_VERIFY=0 turns the check off until a release carries the new one",
+            hex::encode(key)
+        );
+    } else {
+        log::debug!("tls pin: an unpinned key {}", hex::encode(key));
+    }
 }
 
 fn announce_once(message: String) {
@@ -1449,31 +1688,214 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_pin_is_named_and_no_key_is_pinned_twice() {
+        for (at, pin) in consts::MASQUE_PINS.iter().enumerate() {
+            assert!(!pin.name.is_empty());
+            assert!(consts::MASQUE_PINS[at + 1..]
+                .iter()
+                .all(|other| other.spki_sha256 != pin.spki_sha256 && other.name != pin.name));
+        }
+    }
+
+    #[test]
     fn a_zero_trust_run_verifies_the_gateway_unless_told_otherwise() {
-        static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _held = ENV
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let clear = || {
-            for key in ["AETHER_TEAM", "AETHER_TLS_VERIFY"] {
-                std::env::remove_var(key);
+        assert!(!verification_wanted(None, None));
+        assert!(!verification_wanted(None, Some("  ")));
+        assert!(verification_wanted(None, Some("example")));
+        assert!(!verification_wanted(Some("false"), Some("example")));
+        assert!(verification_wanted(Some("1"), None));
+        assert!(verification_wanted(Some(" On "), None));
+        assert!(!verification_wanted(Some("0"), None));
+    }
+
+    mod ech_rejected {
+        use super::*;
+        use boring::asn1::Asn1Time;
+        use boring::bn::BigNum;
+        use boring::ec::{EcGroup, EcKey};
+        use boring::hash::MessageDigest;
+        use boring::nid::Nid;
+        use boring::ssl::HandshakeError;
+        use boring::x509::{X509Builder, X509NameBuilder};
+        use std::net::{TcpListener, TcpStream};
+
+        extern "C" {
+            fn EVP_HPKE_KEY_new() -> *mut c_void;
+            fn EVP_HPKE_KEY_free(key: *mut c_void);
+            fn EVP_hpke_x25519_hkdf_sha256() -> *const c_void;
+            fn EVP_HPKE_KEY_generate(key: *mut c_void, kem: *const c_void) -> c_int;
+            fn SSL_marshal_ech_config(
+                out: *mut *mut u8,
+                out_len: *mut usize,
+                config_id: u8,
+                key: *const c_void,
+                public_name: *const c_char,
+                max_name_len: usize,
+            ) -> c_int;
+            fn SSL_ECH_KEYS_new() -> *mut c_void;
+            fn SSL_ECH_KEYS_free(keys: *mut c_void);
+            fn SSL_ECH_KEYS_add(
+                keys: *mut c_void,
+                is_retry_config: c_int,
+                ech_config: *const u8,
+                ech_config_len: usize,
+                key: *const c_void,
+            ) -> c_int;
+            fn SSL_CTX_set1_ech_keys(ctx: *mut c_void, keys: *mut c_void) -> c_int;
+            fn OPENSSL_free(ptr: *mut c_void);
+        }
+
+        struct EchKey {
+            key: *mut c_void,
+            config: Vec<u8>,
+        }
+
+        impl EchKey {
+            fn generate(public_name: &str, config_id: u8) -> Self {
+                let name = CString::new(public_name).unwrap();
+                unsafe {
+                    let key = EVP_HPKE_KEY_new();
+                    assert_eq!(EVP_HPKE_KEY_generate(key, EVP_hpke_x25519_hkdf_sha256()), 1);
+                    let mut out = ptr::null_mut();
+                    let mut len = 0;
+                    assert_eq!(
+                        SSL_marshal_ech_config(
+                            &mut out,
+                            &mut len,
+                            config_id,
+                            key,
+                            name.as_ptr(),
+                            0
+                        ),
+                        1
+                    );
+                    let config = std::slice::from_raw_parts(out, len).to_vec();
+                    OPENSSL_free(out.cast());
+                    Self { key, config }
+                }
             }
-        };
 
-        clear();
-        assert!(!verify_enabled());
+            fn list(&self) -> Vec<u8> {
+                let mut list = (self.config.len() as u16).to_be_bytes().to_vec();
+                list.extend_from_slice(&self.config);
+                list
+            }
+        }
 
-        std::env::set_var("AETHER_TEAM", "example");
-        assert!(verify_enabled());
+        impl Drop for EchKey {
+            fn drop(&mut self) {
+                unsafe { EVP_HPKE_KEY_free(self.key) }
+            }
+        }
 
-        std::env::set_var("AETHER_TLS_VERIFY", "false");
-        assert!(!verify_enabled());
+        fn certificate(name: &str) -> (X509, PKey<boring::pkey::Private>) {
+            let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+            let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+            let mut subject = X509NameBuilder::new().unwrap();
+            subject.append_entry_by_nid(Nid::COMMONNAME, name).unwrap();
+            let subject = subject.build();
+            let mut cert = X509Builder::new().unwrap();
+            cert.set_version(2).unwrap();
+            let serial = BigNum::from_u32(1).unwrap().to_asn1_integer().unwrap();
+            cert.set_serial_number(&serial).unwrap();
+            cert.set_subject_name(&subject).unwrap();
+            cert.set_issuer_name(&subject).unwrap();
+            cert.set_pubkey(&key).unwrap();
+            cert.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+                .unwrap();
+            cert.set_not_after(&Asn1Time::days_from_now(1).unwrap())
+                .unwrap();
+            cert.sign(&key, MessageDigest::sha256()).unwrap();
+            (cert.build(), key)
+        }
 
-        std::env::remove_var("AETHER_TEAM");
-        std::env::set_var("AETHER_TLS_VERIFY", "1");
-        assert!(verify_enabled());
+        fn serve(server_key: &EchKey) -> (std::net::SocketAddr, [u8; 32]) {
+            let (cert, key) = certificate("public.example");
+            let pin = spki_sha256(&cert).unwrap();
+            let mut ctx = SslContextBuilder::new(SslMethod::tls()).unwrap();
+            ctx.set_certificate(&cert).unwrap();
+            ctx.set_private_key(&key).unwrap();
+            unsafe {
+                let keys = SSL_ECH_KEYS_new();
+                assert_eq!(
+                    SSL_ECH_KEYS_add(
+                        keys,
+                        1,
+                        server_key.config.as_ptr(),
+                        server_key.config.len(),
+                        server_key.key,
+                    ),
+                    1
+                );
+                assert_eq!(SSL_CTX_set1_ech_keys(ctx.as_ptr().cast(), keys), 1);
+                SSL_ECH_KEYS_free(keys);
+            }
+            let ctx = ctx.build();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                if let Ok((stream, _)) = listener.accept() {
+                    let _ = Ssl::new(&ctx).unwrap().accept(stream);
+                }
+            });
+            (address, pin)
+        }
 
-        clear();
+        fn test_pin(spki_sha256: [u8; 32]) -> consts::Pin {
+            consts::Pin {
+                name: "the test server",
+                spki_sha256,
+            }
+        }
+
+        fn connect(
+            address: std::net::SocketAddr,
+            offered: &EchKey,
+            pins: &[consts::Pin],
+        ) -> std::result::Result<(), String> {
+            let mut ctx = SslContextBuilder::new(SslMethod::tls()).unwrap();
+            install_pins(&mut ctx, pins);
+            let ctx = ctx.build();
+            let mut ssl = Ssl::new(&ctx).unwrap();
+            ssl.set_ech_config_list(&offered.list()).unwrap();
+            ssl.set_hostname("inner.example").unwrap();
+            let stream = TcpStream::connect(address).unwrap();
+            match ssl.connect(stream) {
+                Ok(_) => Ok(()),
+                Err(HandshakeError::Failure(failed)) => {
+                    let error = failed.error().to_string();
+                    let retry = error.contains("ECH_REJECTED")
+                        && failed
+                            .ssl()
+                            .get_ech_retry_configs()
+                            .is_some_and(|configs| !configs.is_empty());
+                    Err(format!("{error} retry={retry}"))
+                }
+                Err(other) => Err(other.to_string()),
+            }
+        }
+
+        #[test]
+        fn a_stale_key_ends_in_ech_rejected_with_retry_configs_under_pinning() {
+            let current = EchKey::generate("public.example", 1);
+            let stale = EchKey::generate("public.example", 2);
+            let (address, _) = serve(&current);
+            let error = connect(address, &stale, &[test_pin([7; 32])]).unwrap_err();
+            assert!(error.contains("ECH_REJECTED"), "{error}");
+            assert!(error.contains("retry=true"), "{error}");
+        }
+
+        #[test]
+        fn an_accepted_handshake_is_still_held_to_the_pins() {
+            let current = EchKey::generate("public.example", 1);
+            let (address, pin) = serve(&current);
+            assert!(connect(address, &current, &[test_pin([7; 32])]).is_err());
+
+            let current = EchKey::generate("public.example", 1);
+            let (address, pin_again) = serve(&current);
+            assert_ne!(pin, pin_again);
+            assert_eq!(connect(address, &current, &[test_pin(pin_again)]), Ok(()));
+        }
     }
 
     /// The hold of a test on the session key, which the whole process shares: the tests that
@@ -1650,15 +2072,15 @@ mod tests {
         );
         assert!(check_tls_options().is_ok());
 
-        std::env::set_var("AETHER_TLS_CIPHERS", " ECDHE-RSA-AES128-GCM-SHA256 ");
-        std::env::set_var(
+        crate::settings::set("AETHER_TLS_CIPHERS", " ECDHE-RSA-AES128-GCM-SHA256 ");
+        crate::settings::set(
             "AETHER_TLS13_CIPHERS",
             " TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256 ",
         );
-        std::env::set_var("AETHER_TLS_GROUPS", "X25519:P-256");
-        std::env::set_var("AETHER_TLS_KEY_SHARES", " X25519:P-256 ");
+        crate::settings::set("AETHER_TLS_GROUPS", "X25519:P-256");
+        crate::settings::set("AETHER_TLS_KEY_SHARES", " X25519:P-256 ");
         for (value, greased) in [("1", false), ("on", false), ("TRUE", false), ("0", true)] {
-            std::env::set_var("AETHER_DISABLE_GREASE", value);
+            crate::settings::set("AETHER_DISABLE_GREASE", value);
             assert_eq!(
                 Fingerprint::configured(),
                 Fingerprint {
@@ -1676,17 +2098,17 @@ mod tests {
         }
         assert!(check_tls_options().is_ok());
         for (value, on) in [("1", true), ("yes", true), ("0", false), ("", false)] {
-            std::env::set_var("AETHER_ENABLE_GREASE_SIGALGS", value);
+            crate::settings::set("AETHER_ENABLE_GREASE_SIGALGS", value);
             assert_eq!(Fingerprint::configured().grease_sigalgs, on, "{value}");
-            std::env::set_var("AETHER_ENABLE_ECH_GREASE", value);
+            crate::settings::set("AETHER_ENABLE_ECH_GREASE", value);
             assert_eq!(Fingerprint::configured().ech_grease, on, "{value}");
-            std::env::set_var("AETHER_DISABLE_OCSP_STAPLING", value);
+            crate::settings::set("AETHER_DISABLE_OCSP_STAPLING", value);
             assert_eq!(Fingerprint::configured().ocsp_stapling, !on, "{value}");
-            std::env::set_var("AETHER_DISABLE_SCT", value);
+            crate::settings::set("AETHER_DISABLE_SCT", value);
             assert_eq!(Fingerprint::configured().sct, !on, "{value}");
-            std::env::set_var("AETHER_DISABLE_SESSION_TICKET", value);
+            crate::settings::set("AETHER_DISABLE_SESSION_TICKET", value);
             assert_eq!(Fingerprint::configured().session_ticket, !on, "{value}");
-            std::env::set_var("AETHER_DISABLE_EXTENSION_PERMUTATION", value);
+            crate::settings::set("AETHER_DISABLE_EXTENSION_PERMUTATION", value);
             assert_eq!(Fingerprint::configured().permute_extensions, !on, "{value}");
         }
         for variable in [
@@ -1697,15 +2119,15 @@ mod tests {
             "AETHER_DISABLE_SESSION_TICKET",
             "AETHER_DISABLE_EXTENSION_PERMUTATION",
         ] {
-            std::env::remove_var(variable);
+            crate::settings::remove(variable);
         }
 
         // The options with a value: trimmed, and none when blank.
-        std::env::set_var("AETHER_TLS_SIGALGS", " ecdsa_secp256r1_sha256:mldsa65 ");
-        std::env::set_var("AETHER_TLS_CERT_COMPRESSION", " zlib:brotli:zstd ");
-        std::env::set_var("AETHER_TLS_ALPS", " old ");
-        std::env::set_var("AETHER_TLS_TRUST_ANCHORS", " 11129.9.1:44947.2.6 ");
-        std::env::set_var("AETHER_TLS_SERVER_PADDING", " 6000 ");
+        crate::settings::set("AETHER_TLS_SIGALGS", " ecdsa_secp256r1_sha256:mldsa65 ");
+        crate::settings::set("AETHER_TLS_CERT_COMPRESSION", " zlib:brotli:zstd ");
+        crate::settings::set("AETHER_TLS_ALPS", " old ");
+        crate::settings::set("AETHER_TLS_TRUST_ANCHORS", " 11129.9.1:44947.2.6 ");
+        crate::settings::set("AETHER_TLS_SERVER_PADDING", " 6000 ");
         let given = Fingerprint::configured();
         assert_eq!(
             given.sigalgs.as_deref(),
@@ -1764,14 +2186,14 @@ mod tests {
             ("AETHER_TLS_SERVER_PADDING", "-1", "--tls-server-padding"),
         ] {
             let (variable, value, flag) = refused;
-            let kept = std::env::var(variable).expect("a value given above");
-            std::env::set_var(variable, value);
+            let kept = crate::settings::var(variable).expect("a value given above");
+            crate::settings::set(variable, value);
             let error = check_tls_options().expect_err(value);
             assert!(
                 error.to_string().starts_with(&format!("tls: {flag}: ")),
                 "{value}: {error}"
             );
-            std::env::set_var(variable, kept);
+            crate::settings::set(variable, kept);
         }
         assert!(check_tls_options().is_ok());
         for variable in [
@@ -1781,7 +2203,7 @@ mod tests {
             "AETHER_TLS_TRUST_ANCHORS",
             "AETHER_TLS_SERVER_PADDING",
         ] {
-            std::env::remove_var(variable);
+            crate::settings::remove(variable);
         }
 
         // A TLS 1.3 suite list BoringSSL takes: standard names of TLS 1.3 suites, each once.
@@ -1791,24 +2213,24 @@ mod tests {
             "TLS_AES_128_GCM_SHA256:",
             "AES128-GCM-SHA256",
         ] {
-            std::env::set_var("AETHER_TLS13_CIPHERS", list);
+            crate::settings::set("AETHER_TLS13_CIPHERS", list);
             let refused = check_tls_options().expect_err(list);
             assert!(
                 refused.to_string().starts_with("tls: --tls13-ciphers: "),
                 "{list}: {refused}"
             );
         }
-        std::env::remove_var("AETHER_TLS13_CIPHERS");
+        crate::settings::remove("AETHER_TLS13_CIPHERS");
 
         // Key shares: groups of the list, in its order, each once, as --tls-groups names them
         // (x25519 for X25519).
-        std::env::set_var("AETHER_TLS_GROUPS", "X25519MLKEM768:X25519:P-256:P-384");
+        crate::settings::set("AETHER_TLS_GROUPS", "X25519MLKEM768:X25519:P-256:P-384");
         for list in [
             "X25519MLKEM768",
             "X25519MLKEM768:x25519:prime256v1",
             "P-256:P-384",
         ] {
-            std::env::set_var("AETHER_TLS_KEY_SHARES", list);
+            crate::settings::set("AETHER_TLS_KEY_SHARES", list);
             assert!(check_tls_options().is_ok(), "{list}");
         }
         for list in [
@@ -1818,24 +2240,24 @@ mod tests {
             "X25519:P-999",
             "X25519:",
         ] {
-            std::env::set_var("AETHER_TLS_KEY_SHARES", list);
+            crate::settings::set("AETHER_TLS_KEY_SHARES", list);
             let refused = check_tls_options().expect_err(list);
             assert!(
                 refused.to_string().starts_with("tls: --tls-key-shares: "),
                 "{list}: {refused}"
             );
         }
-        std::env::remove_var("AETHER_TLS_KEY_SHARES");
-        std::env::set_var("AETHER_TLS_GROUPS", "X25519:P-256");
+        crate::settings::remove("AETHER_TLS_KEY_SHARES");
+        crate::settings::set("AETHER_TLS_GROUPS", "X25519:P-256");
 
-        std::env::set_var("AETHER_TLS_GROUPS", "X25519:P-999");
+        crate::settings::set("AETHER_TLS_GROUPS", "X25519:P-999");
         let refused = check_tls_options().expect_err("a group BoringSSL does not know");
         assert!(
             refused.to_string().starts_with("tls: --tls-groups: "),
             "{refused}"
         );
-        std::env::set_var("AETHER_TLS_GROUPS", "X25519");
-        std::env::set_var(
+        crate::settings::set("AETHER_TLS_GROUPS", "X25519");
+        crate::settings::set(
             "AETHER_TLS_CIPHERS",
             "ECDHE-RSA-AES128-GCM-SHA256:NO-SUCH-SUITE",
         );
@@ -2634,7 +3056,7 @@ mod tests {
         let mut contents = vec![7];
         contents.extend_from_slice(&kem.to_be_bytes());
         contents.extend_from_slice(&(key_len as u16).to_be_bytes());
-        contents.extend(std::iter::repeat(0x42).take(key_len));
+        contents.extend(std::iter::repeat_n(0x42, key_len));
         contents.extend_from_slice(&((suites.len() * 4) as u16).to_be_bytes());
         for (kdf, aead) in suites {
             contents.extend_from_slice(&kdf.to_be_bytes());

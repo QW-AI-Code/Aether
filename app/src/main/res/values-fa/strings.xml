@@ -970,6 +970,8 @@
     <string name="api_sni_help">نام سروری که ⁨ClientHello⁩ آن فراخوانی‌های ⁨API⁩ می‌فرستد.</string>
     <string name="api_host_label">هاست ⁨API⁩</string>
     <string name="api_host_help">هاست ⁨HTTP⁩ آن فراخوانی‌های ⁨API⁩.</string>
+    <string name="nat64_label">پیشوند ⁨NAT64⁩</string>
+    <string name="nat64_help">موتور را از شبکهٔ فقط-⁨IPv6⁩ به سرویس‌های ⁨IPv4⁩ می‌رساند. ⁨auto⁩، ⁨off⁩، کد دو حرفی کشور، یا پیشوند ⁨/96⁩ دستی. خالی یعنی خاموش.</string>
     <string name="tls24_cert_caption">بررسی گواهی</string>
     <string name="trust_anchors_label">شناسه‌های لنگر اعتماد</string>
     <string name="trust_anchors_help">شناسه‌های نقطه‌دار که با دونقطه جدا می‌شوند. خالی = هیچ.</string>

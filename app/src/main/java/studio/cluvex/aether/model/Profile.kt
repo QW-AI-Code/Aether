@@ -324,6 +324,8 @@ data class ConnectionProfile(
     val apiSni: String = "",
     /** HTTP host of the WARP API calls (`--api-host`). */
     val apiHost: String = "",
+    /** NAT64 prefix for IPv6-only networks, engine core 2.5.0 (`AETHER_NAT64`): "auto", "off", a country code, or an explicit /96 prefix. */
+    val nat64: String = "",
     /** TLS 1.3 cipher suites, colon separated (`--tls13-ciphers`). */
     val tls13Ciphers: String = "",
     /** Groups that get a key share (`--tls-key-shares`). */

@@ -12,10 +12,7 @@ use tokio::net::TcpStream;
 
 use crate::error::{AetherError, Result};
 use crate::fragment::{FragmentConfig, FragmentingStream};
-use crate::tls::Fingerprint;
-
-/// ALPN: HTTP/2, then HTTP/1.1, as Chrome offers them.
-const ALPN_H2_HTTP1: &[u8] = b"\x02h2\x08http/1.1";
+use crate::tls::{Fingerprint, ALPN_H2_HTTP1};
 
 /// The most of an answer that is read.
 const MAX_BODY: usize = 512 * 1024;
@@ -85,15 +82,37 @@ pub async fn send_fragmented(
     timeout: Duration,
     fragment: FragmentConfig,
 ) -> Result<Response> {
-    tokio::time::timeout(timeout, exchange(request, fingerprint, ech, fragment))
-        .await
-        .map_err(|_| {
-            AetherError::Api(format!(
-                "{} did not answer within {}s",
-                authority(request.host, request.port),
-                timeout.as_secs()
-            ))
-        })?
+    send_with_verify(
+        request,
+        fingerprint,
+        ech,
+        timeout,
+        fragment,
+        crate::tls::verify_web(),
+    )
+    .await
+}
+
+pub async fn send_with_verify(
+    request: &Request<'_>,
+    fingerprint: &Fingerprint,
+    ech: Option<&mut Vec<u8>>,
+    timeout: Duration,
+    fragment: FragmentConfig,
+    verify: bool,
+) -> Result<Response> {
+    tokio::time::timeout(
+        timeout,
+        exchange(request, fingerprint, ech, fragment, verify),
+    )
+    .await
+    .map_err(|_| {
+        AetherError::Api(format!(
+            "{} did not answer within {}s",
+            authority(request.host, request.port),
+            timeout.as_secs()
+        ))
+    })?
 }
 
 async fn exchange(
@@ -101,11 +120,12 @@ async fn exchange(
     fingerprint: &Fingerprint,
     mut ech: Option<&mut Vec<u8>>,
     fragment: FragmentConfig,
+    verify: bool,
 ) -> Result<Response> {
     let (address, port) = request.address.unwrap_or((request.host, request.port));
     let mut retried = false;
     let tls = loop {
-        let mut config = configuration(fingerprint)?;
+        let mut config = configuration(fingerprint, verify.then_some(request.host))?;
         if let Some(list) = ech.as_deref() {
             // BoringSSL takes a key it offers nothing from, and the name would go in the clear.
             crate::tls::ensure_offerable(list)?;
@@ -159,16 +179,34 @@ async fn exchange(
 }
 
 /// The TLS of a request: the fingerprint, offering HTTP/2 then HTTP/1.1.
-fn configuration(fingerprint: &Fingerprint) -> Result<ConnectConfiguration> {
+fn configuration(
+    fingerprint: &Fingerprint,
+    verify_host: Option<&str>,
+) -> Result<ConnectConfiguration> {
     let mut builder =
         SslConnector::builder(SslMethod::tls()).map_err(|e| AetherError::Tls(e.to_string()))?;
-    // TLS server-certificate verification disabled (unconditional), as the fingerprint has it:
-    // the server name may be neither the HTTP host nor the address.
     fingerprint.apply(&mut builder, ALPN_H2_HTTP1)?;
+    if verify_host.is_some() {
+        if crate::tls::load_os_roots(&mut builder) == 0 {
+            return Err(AetherError::Tls(
+                "certificates are to be checked, but no root certificates of the system could be loaded; --insecure skips the check".into(),
+            ));
+        }
+        builder.set_verify(boring::ssl::SslVerifyMode::PEER);
+    }
     let mut config = builder
         .build()
         .configure()
         .map_err(|e| AetherError::Tls(e.to_string()))?;
+    if let Some(host) = verify_host {
+        config.set_verify_hostname(false);
+        let param = config.param_mut();
+        match host.parse::<std::net::IpAddr>() {
+            Ok(ip) => param.set_ip(ip),
+            Err(_) => param.set_host(host),
+        }
+        .map_err(|e| AetherError::Tls(format!("the name to check, {host}: {e}")))?;
+    }
     fingerprint.prepare(&mut config, ALPN_H2_HTTP1)?;
     Ok(config)
 }
@@ -266,10 +304,37 @@ where
     outcome
 }
 
+fn validate_http1_request(request: &Request<'_>) -> Result<()> {
+    let has_ctl_or_space = |s: &str| s.bytes().any(|b| b <= b' ' || b == 0x7f);
+    if request.method.is_empty()
+        || has_ctl_or_space(request.method)
+        || request.path.is_empty()
+        || has_ctl_or_space(request.path)
+        || request.host.is_empty()
+        || has_ctl_or_space(request.host)
+    {
+        return Err(AetherError::Api(
+            "invalid control character or whitespace in HTTP/1.1 request line".into(),
+        ));
+    }
+    for (name, value) in request.headers {
+        if name.is_empty()
+            || name.bytes().any(|b| b <= b' ' || b == 0x7f || b == b':')
+            || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+        {
+            return Err(AetherError::Api(
+                "invalid control character in HTTP/1.1 header".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn over_http1<S>(mut tls: S, request: &Request<'_>) -> Result<Response>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    validate_http1_request(request)?;
     let mut head = format!(
         "{} {} HTTP/1.1\r\nHost: {}\r\n",
         request.method,
@@ -330,6 +395,8 @@ where
 /// interim (1xx) answers before it, then its body, which ends as RFC 9112 (6.3) has it: at
 /// the head for a 204 or a 304, at the last chunk, after Content-Length bytes, or with the
 /// connection.
+type Http1Parts = (u16, Vec<(String, String)>, Vec<u8>);
+
 #[derive(Default)]
 struct Http1Answer {
     raw: Vec<u8>,
@@ -402,7 +469,7 @@ impl Http1Answer {
     /// The status, the header fields and the body of the answer once the connection has
     /// ended, the body joined when it was chunked; an error when the connection ended before
     /// the answer did.
-    fn finish(self) -> Result<(u16, Vec<(String, String)>, Vec<u8>)> {
+    fn finish(self) -> Result<Http1Parts> {
         let Some(head) = self.head else {
             return Err(AetherError::Api(if self.raw.is_empty() {
                 "empty response".into()
@@ -449,24 +516,34 @@ fn framing(status: u16, fields: &[(String, String)]) -> Result<Framing> {
     if status == 204 || status == 304 {
         return Ok(Framing::Length(0));
     }
-    let field = |wanted: &str| {
-        fields
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
-            .map(|(_, value)| value)
-    };
-    if field("transfer-encoding")
-        .is_some_and(|value| value.to_ascii_lowercase().contains("chunked"))
-    {
+    if fields.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("transfer-encoding")
+            && value.to_ascii_lowercase().contains("chunked")
+    }) {
         return Ok(Framing::Chunked(Dechunker::default()));
     }
-    match field("content-length") {
-        Some(value) => value
-            .parse::<usize>()
-            .map(Framing::Length)
-            .map_err(|_| AetherError::Api(format!("bad Content-Length: {value}"))),
-        None => Ok(Framing::Close),
+    let mut content_length: Option<usize> = None;
+    for (name, value) in fields {
+        if !name.eq_ignore_ascii_case("content-length") {
+            continue;
+        }
+        for part in value.split(',') {
+            let parsed = part
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| AetherError::Api(format!("bad Content-Length: {value}")))?;
+            if let Some(prev) = content_length {
+                if prev != parsed {
+                    return Err(AetherError::Api(format!(
+                        "conflicting Content-Length values: {prev} vs {parsed}"
+                    )));
+                }
+            } else {
+                content_length = Some(parsed);
+            }
+        }
     }
+    Ok(content_length.map_or(Framing::Close, Framing::Length))
 }
 
 /// A chunked body (RFC 9112, 7.1), joined as it comes in, each byte looked at about once.
@@ -1028,7 +1105,7 @@ mod tests {
     }
 
     /// `raw` read as an HTTP/1.1 answer that the connection ends after.
-    fn read(raw: &[u8]) -> Result<(u16, Vec<(String, String)>, Vec<u8>)> {
+    fn read(raw: &[u8]) -> Result<Http1Parts> {
         let mut answer = Http1Answer::default();
         answer.push(raw)?;
         answer.finish()

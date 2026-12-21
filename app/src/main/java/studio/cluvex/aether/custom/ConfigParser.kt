@@ -817,6 +817,11 @@ object ConfigParser {
         // v2rayNG's EConfigType numbering, which NapsternetV's export keeps.
         val built = when (s("configType").toIntOrNull()) {
             1 -> vmessOutbound(id, host, port, s("alterId").toIntOrNull() ?: 0, s("method").ifEmpty { "auto" }, q, "")
+            4 -> {
+                val u = s("username")
+                val creds = if (u.isEmpty()) id else "$u:$id"
+                socks(UriParts(creds, host, port, emptyMap(), ""))
+            }
             3 -> return shadowsocks("ss://${s("method")}:${id}@${hostPort(host, port)}").outbound
             5 -> vless(UriParts(id, host, port, q + ("encryption" to s("method").ifEmpty { "none" }), ""))
             6 -> trojan(UriParts(id, host, port, q, ""))
